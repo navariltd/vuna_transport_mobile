@@ -95,6 +95,7 @@ export function PODForm({ initial, initialSignature, initialPhoto, queuedStatus,
           const missing = Math.max(item.planned - Number(item.accepted) - rejected, 0);
           return <View key={item.id} style={styles.item}>
             <View style={styles.row}><View style={styles.flex}><Text style={styles.label}>{item.itemName || item.itemCode}</Text><Text style={styles.muted}>{item.itemCode}{item.batch ? ` · Batch ${item.batch}` : ''}</Text></View><Text style={styles.muted}>of {item.planned} {item.uom}</Text></View>
+            {item.sourceDocument ? <Text style={styles.muted}>Source: {item.sourceDocument}</Text> : null}
             <View style={styles.quantities}>
               <View style={styles.flex}><Text style={styles.eyebrow}>{pickup ? 'COLLECTED' : 'ACCEPTED'} · {item.uom}</Text><TextInput accessibilityLabel={`${pickup ? 'Collected' : 'Accepted'} quantity for ${item.itemCode}`} keyboardType="decimal-pad" selectTextOnFocus value={item.accepted} onChangeText={(accepted) => update(item.id, { accepted })} style={[styles.quantity, errors[`quantity.${item.id}`] && styles.invalid]} /><FieldError message={errors[`quantity.${item.id}`]} /></View>
               <View style={styles.divider} />

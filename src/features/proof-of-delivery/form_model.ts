@@ -2,6 +2,7 @@ import type { TransferProof } from '../trips/api';
 import type { ProofOfDeliveryDraft } from '../trips/types';
 
 export type PODFormItem = {
+  sourceDocument?: string;
   id: string; itemCode: string; itemName?: string; batch?: string; uom: string;
   planned: number; accepted: string; rejected: string; recordMissing?: boolean;
   reason?: string; reasonNotes?: string; serials?: string; availableSerials?: string;
@@ -54,7 +55,7 @@ export function applyCustomerForm(pod: ProofOfDeliveryDraft, draft: PODFormDraft
 export function transportForm(proof: TransferProof, party: string): PODFormDraft {
   const mode = ['Return Pickup', 'Supplier Pickup'].includes(proof.task_type) ? 'pickup' : 'depot';
   return { mode, party, reference: proof.reference_name || proof.return_request || '', receivedBy: proof.received_by || '', phone: proof.receiver_phone || '', remarks: proof.remarks || '', rejectionReasons: proof.rejection_reasons || [],
-    items: proof.items.map((item, index) => ({ id: String(index), itemCode: item.item_code, itemName: item.item_name, batch: item.batch_no, uom: item.uom, planned: item.planned_qty, accepted: String(item.qty), rejected: String(item.rejected_qty || 0), recordMissing: mode === 'depot' && item.qty + (item.rejected_qty || 0) < item.planned_qty,
+    items: proof.items.map((item, index) => ({ id: String(index), itemCode: item.item_code, itemName: item.item_name, sourceDocument: item.source_document, batch: item.batch_no, uom: item.uom, planned: item.planned_qty, accepted: String(item.qty), rejected: String(item.rejected_qty || 0), recordMissing: mode === 'depot' && item.qty + (item.rejected_qty || 0) < item.planned_qty,
       captureBatch: Boolean(proof.capture_identity && item.has_batch_no), captureSerials: Boolean(proof.capture_identity && item.has_serial_no), reason: item.rejection_reason, reasonNotes: item.rejection_reason_remarks, serials: item.serial_no, availableSerials: item.serial_no || item.rejected_serial_no,
       rejectedSerials: item.rejected_serial_no, custody: item.rejected_goods_handling || 'All remain on vehicle', depotRejected: String(item.depot_received_rejected_qty || 0), depotSerials: item.depot_received_rejected_serial_no })) };
 }
