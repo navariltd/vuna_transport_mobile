@@ -15,6 +15,20 @@ function load(filename) {
 }
 const model = load('src/features/proof-of-delivery/form_model.ts');
 const tasks = load('src/features/trips/task_model.ts');
+
+test('multi-source returns distinguish identical products without changing source row submission', () => {
+  const original = { task_type: 'Return Pickup', return_request: 'RR-1', items: [
+    { source_row: 'RRI-1', source_document: 'DN-1', item_code: 'MILK', planned_qty: 1, qty: 1, uom: 'Pcs' },
+    { source_row: 'RRI-2', source_document: 'DN-2', item_code: 'MILK', planned_qty: 1, qty: 1, uom: 'Pcs' },
+  ] };
+  const draft = model.transportForm(original, 'Customer');
+  assert.equal(draft.items[0].sourceDocument, 'DN-1');
+  assert.equal(draft.items[1].sourceDocument, 'DN-2');
+  const payload = model.transportPayload(original, draft, 'multi-source');
+  assert.equal(payload.items[0].source_row, 'RRI-1');
+  assert.equal(payload.items[1].source_row, 'RRI-2');
+  assert.equal(payload.items[0].source_document, undefined);
+});
 function proof(type = 'Supplier Pickup') {
   return { task_type: type, capture_identity: type === 'Supplier Pickup', reference_name: 'PO-1', items: [{ source_row: 'POI-1', item_code: 'PACK', planned_qty: 2, qty: 2, uom: 'Carton', has_batch_no: true }] };
 }

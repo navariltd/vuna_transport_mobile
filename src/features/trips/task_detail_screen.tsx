@@ -66,6 +66,7 @@ export default function TransportTaskScreen() {
         <View style={styles.itemList}>{items.map((item, index) => <View style={styles.itemRow} key={`${item.source_row}:${item.batch_no || ''}:${index}`}>
           <View style={styles.flex}>
             <Text style={styles.cardTitle}>{item.item_name || item.item_code}</Text>
+            {item.source_document ? <Text style={styles.muted}>{item.source_document_type}: {item.source_document}</Text> : null}
             <Text style={styles.muted}>{item.item_code}{item.batch_no ? ` · Batch ${item.batch_no}` : ''}</Text>
             {actualProof && Number(item.rejected_qty) > 0 ? <Text style={styles.warning}>{item.rejected_qty} {item.uom} rejected</Text> : null}
           </View>

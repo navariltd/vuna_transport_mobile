@@ -27,6 +27,7 @@ export async function reportUnplannedCollection(tripName: string, payload: Recor
 }
 
 export type TransferProofItem = {
+  source_document_type?: string; source_document?: string; source_item?: string;
   has_batch_no?: boolean; has_serial_no?: boolean;
   source_row: string; item_code: string; item_name?: string; batch_no?: string; qty: number;
   planned_qty: number; uom: string; serial_no?: string;
