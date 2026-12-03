@@ -16,6 +16,59 @@ function load(filename) {
 const model = load('src/features/proof-of-delivery/form_model.ts');
 const tasks = load('src/features/trips/task_model.ts');
 
+test('shared rejection reason applies only to rejected rows and preserves evidence and input', () => {
+  const draft = { mode: 'customer', rejectionReasons: ['Commercial', 'Damaged'], items: [
+    { id: 'one', planned: 10, accepted: '0', reason: 'Damaged', reasonNotes: 'Seal broken', batch: 'B-1' },
+    { id: 'two', planned: 10, accepted: '9' },
+    { id: 'accepted', planned: 10, accepted: '10' },
+  ] };
+  const result = model.applySharedRejectionReason(draft, 'Commercial');
+  assert.equal(result.items[0].reason, 'Commercial');
+  assert.equal(result.items[0].reasonNotes, 'Seal broken');
+  assert.equal(result.items[0].batch, 'B-1');
+  assert.equal(result.items[1].reason, 'Commercial');
+  assert.equal(result.items[2].reason, undefined);
+  assert.equal(draft.items[0].reason, 'Damaged');
+  assert.equal(model.applySharedRejectionReason(draft, 'Unknown'), draft);
+  assert.equal(model.applySharedRejectionReason({ ...draft, mode: 'pickup' }, 'Commercial').items[1].reason, undefined);
+});
+
+test('shared reasons and item overrides survive customer submission with original row identity', () => {
+  const pod = { customer: 'Customer', delivery_note: 'DN-1', rejection_reasons: ['Commercial', 'Damaged'], items: [
+    { name: 'DN-I-1', item_code: 'MILK', uom: 'Carton', ordered_qty: 10, delivered_qty: 0 },
+    { name: 'DN-I-2', item_code: 'MILK', uom: 'Carton', ordered_qty: 5, delivered_qty: 2 },
+  ] };
+  const draft = model.applySharedRejectionReason(model.customerForm(pod), 'Commercial');
+  draft.items[1].reason = 'Damaged';
+  draft.receivedBy = 'Receiver';
+  assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
+  const result = model.applyCustomerForm(pod, draft);
+  assert.equal(result.items[0].name, 'DN-I-1');
+  assert.equal(result.items[0].rejection_reason, 'Commercial');
+  assert.equal(result.items[0].rejected_qty, 10);
+  assert.equal(result.items[1].rejection_reason, 'Damaged');
+  assert.equal(result.items[1].rejected_qty, 3);
+});
+
+test('depot shared reasons exclude missing goods and preserve custody in the posted rows', () => {
+  const proof = { task_type: 'Depot Delivery', rejection_reasons: ['Damaged'], items: [
+    { source_row: 'SEI-1', item_code: 'MILK', planned_qty: 10, qty: 5, rejected_qty: 2, rejected_goods_handling: 'All remain on vehicle', uom: 'Pcs' },
+    { source_row: 'SEI-2', item_code: 'MILK', planned_qty: 10, qty: 5, rejected_qty: 0, uom: 'Pcs' },
+  ] };
+  const draft = model.applySharedRejectionReason(model.transportForm(proof, 'Depot'), 'Damaged');
+  draft.receivedBy = 'Receiver';
+  draft.remarks = 'Missing goods recorded';
+  const result = model.transportPayload(proof, draft, 'REQ-1');
+  assert.equal(result.items[0].source_row, 'SEI-1');
+  assert.equal(result.items[0].rejection_reason, 'Damaged');
+  assert.equal(result.items[0].rejected_qty, 2);
+  assert.equal(result.items[0].depot_received_rejected_qty, 0);
+  assert.equal(result.items[0].rejected_goods_handling, 'All remain on vehicle');
+  assert.equal(result.items[1].rejection_reason, undefined);
+  assert.equal(result.items[1].rejected_qty, 0);
+  assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
+});
+
 test('multi-source returns distinguish identical products without changing source row submission', () => {
   const original = { task_type: 'Return Pickup', return_request: 'RR-1', items: [
     { source_row: 'RRI-1', source_document: 'DN-1', item_code: 'MILK', planned_qty: 1, qty: 1, uom: 'Pcs' },
