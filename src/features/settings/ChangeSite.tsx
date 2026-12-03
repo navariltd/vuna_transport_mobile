@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { changeSite } from '../../auth/change_site';
 import { colors } from '../../shared/theme';
 
-export function ChangeSite({ siteUrl, disabled = false, onBusyChange }: { siteUrl: string; disabled?: boolean; onBusyChange?: (busy: boolean) => void }) {
+export function ChangeSite({ siteUrl, disabled = false, onBusyChange, variant = 'row' }: { siteUrl: string; disabled?: boolean; onBusyChange?: (busy: boolean) => void; variant?: 'row' | 'footer' }) {
   const router = useRouter();
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -24,12 +24,14 @@ export function ChangeSite({ siteUrl, disabled = false, onBusyChange }: { siteUr
     ], { cancelable: false });
   };
   if (!siteUrl) return null;
-  return <Pressable accessibilityRole="button" accessibilityLabel="Change site" disabled={disabled || busy} onPress={confirm} style={styles.button}>
-    <Text style={[styles.action, (disabled || busy) && styles.disabled]}>{busy ? 'Checking saved work…' : 'Change site'}</Text>
+  return <Pressable accessibilityRole="button" accessibilityLabel="Change site" disabled={disabled || busy} onPress={confirm} style={[styles.button, variant === 'footer' && styles.footerButton]}>
+    <Text style={[styles.action, variant === 'footer' && styles.footerAction, (disabled || busy) && styles.disabled]}>{busy ? 'Checking saved work…' : 'Change site'}</Text>
   </Pressable>;
 }
 
 const styles = StyleSheet.create({
   button: { minHeight: 44, justifyContent: 'center', alignSelf: 'stretch', paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  footerButton: { alignSelf: 'center', alignItems: 'center', borderBottomWidth: 0, paddingHorizontal: 16 },
+  footerAction: { color: colors.muted },
   action: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 13 }, disabled: { opacity: 0.5 },
 });
