@@ -21,6 +21,11 @@ export type PODFormSubmission = {
 export function rejectedQuantity(item: PODFormItem, mode: PODFormDraft['mode']) {
   return mode === 'pickup' ? 0 : mode === 'depot' && item.recordMissing ? Number(item.rejected) : Math.max(item.planned - Number(item.accepted), 0);
 }
+/** Explicit bulk action; each row retains its own reason for posting and later overrides. */
+export function applySharedRejectionReason(draft: PODFormDraft, reason: string): PODFormDraft {
+  if (!draft.rejectionReasons.includes(reason)) return draft;
+  return { ...draft, items: draft.items.map((item) => rejectedQuantity(item, draft.mode) > 0 ? { ...item, reason } : item) };
+}
 export function depotRejectedQuantity(item: PODFormItem, rejected: number) {
   return rejected <= 0 ? 0 : item.custody === 'All received by depot' ? rejected : item.custody === 'Split between depot and vehicle' ? Number(item.depotRejected) : 0;
 }
