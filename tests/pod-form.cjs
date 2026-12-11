@@ -7,7 +7,7 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '../src/features/proof-of-delivery/form_model.ts'), 'utf8');
 const model = {};
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: model });
-const customer = { customer: 'Customer', delivery_note: 'DN', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'DNI', item_code: 'MILK', ordered_qty: 20, delivered_qty: 20, uom: 'Carton' }] };
+const customer = { customer: 'Customer', delivery_note: 'DN', goods_location: 'Still With Vehicle', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'DNI', item_code: 'MILK', ordered_qty: 20, delivered_qty: 20, uom: 'Carton' }] };
 const depot = { task: 'TASK', task_type: 'Transfer Receipt', received_by: 'Jane', reference_name: 'STE', rejection_reasons: ['Damage'], items: [{ source_row: 'SED', item_code: 'MILK', planned_qty: 20, qty: 20, uom: 'Carton', batch_no: 'B1', serial_no: 'S1\nS2' }] };
 
 test('customer and depot use identical accepted/rejected arithmetic and reason validation', () => {
@@ -73,4 +73,21 @@ test('both confirmation adapters render the same shared PODForm, not separate fo
     assert.match(screen, /<PODForm /);
     assert.doesNotMatch(screen, /<TextInput|<SignaturePad/);
   }
+});
+
+test('customer rejection requires an explicit Goods Location, without guessing a vehicle default', () => {
+  const draft = model.customerForm({ ...customer, goods_location: undefined });
+  assert.equal(draft.goodsLocation, undefined);
+  assert.equal(model.validatePODForm(draft).goodsLocation, undefined);
+  Object.assign(draft.items[0], { accepted: '15', reason: 'Damage' });
+  assert.match(model.validatePODForm(draft).goodsLocation, /Select Goods Location/);
+  draft.goodsLocation = 'Unknown';
+  assert.ok(model.validatePODForm(draft).goodsLocation);
+  draft.goodsLocation = 'Left With Customer';
+  assert.equal(model.validatePODForm(draft).goodsLocation, undefined);
+  const queued = JSON.parse(JSON.stringify(model.applyCustomerForm(customer, draft)));
+  assert.equal(queued.goods_location, 'Left With Customer');
+  assert.equal(model.customerForm(queued).goodsLocation, 'Left With Customer');
+  draft.items[0].accepted = '20';
+  assert.equal(model.applyCustomerForm(customer, draft).goods_location, '');
 });

@@ -10,6 +10,7 @@ export type PODFormItem = {
   captureBatch?: boolean; captureSerials?: boolean;
 };
 export type PODFormDraft = {
+  goodsLocation?: string;
   mode: 'customer' | 'depot' | 'pickup'; party: string; reference: string;
   receivedBy: string; phone: string; remarks: string; rejectionReasons: string[];
   items: PODFormItem[];
@@ -17,6 +18,11 @@ export type PODFormDraft = {
 export type PODFormSubmission = {
   draft: PODFormDraft; signatureSvg: string | null; photo: { uri: string; filename: string } | null;
 };
+
+export const CUSTOMER_GOODS_LOCATIONS = [
+  'Still With Vehicle', 'Left With Customer', 'Held By Transporter',
+  'Returned To Depot', 'Transferred To Another Vehicle', 'Split Custody',
+] as const;
 
 export function rejectedQuantity(item: PODFormItem, mode: PODFormDraft['mode']) {
   return mode === 'pickup' ? 0 : mode === 'depot' && item.recordMissing ? Number(item.rejected) : Math.max(item.planned - Number(item.accepted), 0);
@@ -31,6 +37,10 @@ export function depotRejectedQuantity(item: PODFormItem, rejected: number) {
 }
 export function validatePODForm(draft: PODFormDraft) {
   const errors: Record<string, string> = {};
+  if (draft.mode === 'customer' && draft.items.some((item) => rejectedQuantity(item, draft.mode) > 0)
+    && !CUSTOMER_GOODS_LOCATIONS.some((location) => location === draft.goodsLocation)) {
+    errors.goodsLocation = 'Select Goods Location for the rejected goods.';
+  }
   if (!draft.receivedBy.trim()) errors.receivedBy = draft.mode === 'pickup' ? 'Enter the name of the person releasing the goods.' : 'Enter the receiver name.';
   for (const item of draft.items) {
     const accepted = Number(item.accepted);
@@ -48,11 +58,11 @@ export function validatePODForm(draft: PODFormDraft) {
 }
 
 export function customerForm(pod: ProofOfDeliveryDraft): PODFormDraft {
-  return { mode: 'customer', party: pod.customer, reference: pod.delivery_note, receivedBy: pod.received_by || '', phone: pod.receiver_phone || '', remarks: pod.remarks || '', rejectionReasons: pod.rejection_reasons,
+  return { mode: 'customer', goodsLocation: pod.goods_location, party: pod.customer, reference: pod.delivery_note, receivedBy: pod.received_by || '', phone: pod.receiver_phone || '', remarks: pod.remarks || '', rejectionReasons: pod.rejection_reasons,
     items: pod.items.map((item) => ({ id: item.name, itemCode: item.item_code, itemName: item.item_name, batch: item.batch_no, uom: item.uom, planned: item.ordered_qty, accepted: String(item.delivered_qty), rejected: String(item.rejected_qty || 0), reason: item.rejection_reason, reasonNotes: item.rejection_reason_remarks })) };
 }
 export function applyCustomerForm(pod: ProofOfDeliveryDraft, draft: PODFormDraft): ProofOfDeliveryDraft {
-  return { ...pod, received_by: draft.receivedBy.trim(), receiver_phone: draft.phone.trim(), remarks: draft.remarks.trim(), items: pod.items.map((item) => {
+  return { ...pod, goods_location: draft.items.some((item) => rejectedQuantity(item, draft.mode) > 0) ? draft.goodsLocation || '' : '', received_by: draft.receivedBy.trim(), receiver_phone: draft.phone.trim(), remarks: draft.remarks.trim(), items: pod.items.map((item) => {
     const form = draft.items.find((row) => row.id === item.name)!;
     return { ...item, delivered_qty: Number(form.accepted), rejected_qty: rejectedQuantity(form, draft.mode), rejection_reason: form.reason, rejection_reason_remarks: form.reasonNotes };
   }) };

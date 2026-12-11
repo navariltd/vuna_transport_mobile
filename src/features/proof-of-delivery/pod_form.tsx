@@ -10,7 +10,7 @@ import { FieldError, TaskErrorBanner } from '../requests/components';
 import { ScreenHeader, Section } from '../trips/components';
 import { useTaskFonts } from '../trips/task_components';
 import { SignaturePad } from './signature_pad';
-import { applySharedRejectionReason, depotRejectedQuantity, rejectedQuantity, validatePODForm, type PODFormDraft, type PODFormItem, type PODFormSubmission } from './form_model';
+import { CUSTOMER_GOODS_LOCATIONS, applySharedRejectionReason, depotRejectedQuantity, rejectedQuantity, validatePODForm, type PODFormDraft, type PODFormItem, type PODFormSubmission } from './form_model';
 import { persistPODPhoto, removePODPhoto } from '../../offline/files';
 import { colors, radius, spacing } from '../../shared/theme';
 
@@ -124,6 +124,17 @@ export function PODForm({ initial, initialSignature, initialPhoto, queuedStatus,
           </View>;
         })}
       </Section>
+      {draft.mode === 'customer' && rejectedItems.length > 0 ? <Section title="Goods Location">
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Goods Location for rejected goods">
+          {CUSTOMER_GOODS_LOCATIONS.map((location) => <Pressable key={location} accessibilityRole="radio" accessibilityState={{ selected: draft.goodsLocation === location }} onPress={() => {
+            setDraft((current) => ({ ...current, goodsLocation: location }));
+            setErrors((current) => ({ ...current, goodsLocation: '' }));
+          }} style={[styles.chip, draft.goodsLocation === location && styles.selected]}>
+            <Text style={draft.goodsLocation === location ? styles.selectedText : styles.label}>{location}</Text>
+          </Pressable>)}
+        </View>
+        <FieldError message={errors.goodsLocation} />
+      </Section> : null}
       <Section title={pickup ? 'Released by' : 'Receiver'}>
         <TextInput value={draft.receivedBy} onChangeText={(receivedBy) => { setDraft({ ...draft, receivedBy }); setErrors((current) => ({ ...current, receivedBy: '' })); }} placeholder={pickup ? 'Name of person releasing goods' : 'Receiver name'} autoCapitalize="words" placeholderTextColor={colors.faint} style={[styles.input, errors.receivedBy && styles.invalid]} /><FieldError message={errors.receivedBy} />
         <TextInput value={draft.phone} onChangeText={(phone) => setDraft({ ...draft, phone })} keyboardType="phone-pad" placeholder="Phone number (optional)" placeholderTextColor={colors.faint} style={styles.input} />

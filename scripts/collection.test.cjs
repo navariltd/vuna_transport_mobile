@@ -41,6 +41,7 @@ test('shared reasons and item overrides survive customer submission with origina
   const draft = model.applySharedRejectionReason(model.customerForm(pod), 'Commercial');
   draft.items[1].reason = 'Damaged';
   draft.receivedBy = 'Receiver';
+  draft.goodsLocation = 'Still With Vehicle';
   assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
   const result = model.applyCustomerForm(pod, draft);
   assert.equal(result.items[0].name, 'DN-I-1');
