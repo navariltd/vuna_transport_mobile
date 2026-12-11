@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 # Build an ARM64 APK with the same signing identity used for app updates.
+# Set VUNA_TRANSPORT_ANDROID_ARCHITECTURE=x86_64 for an emulator release build.
 # Set VUNA_TRANSPORT_RELEASE_STORE_FILE, VUNA_TRANSPORT_RELEASE_STORE_PASSWORD,
 # VUNA_TRANSPORT_RELEASE_KEY_ALIAS and VUNA_TRANSPORT_RELEASE_KEY_PASSWORD.
 
@@ -10,6 +11,11 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 mobile_dir="$(cd -- "${script_dir}/.." && pwd)"
 android_dir="${mobile_dir}/android"
 apk_path="${android_dir}/app/build/outputs/apk/release/app-release.apk"
+release_architecture="${VUNA_TRANSPORT_ANDROID_ARCHITECTURE:-arm64-v8a}"
+case "${release_architecture}" in
+	arm64-v8a|x86_64) ;;
+	*) echo "Unsupported Android architecture: ${release_architecture}" >&2; exit 2 ;;
+esac
 
 clean_build=false
 if [[ "${1:-}" == "--clean" ]]; then
@@ -119,7 +125,7 @@ cd "${android_dir}"
 
 echo "Using Java: $(${JAVA_HOME}/bin/java -version 2>&1 | head -n 1)"
 echo "Using Android SDK: ${ANDROID_HOME}"
-echo "Building ARM64 release APK..."
+echo "Building ${release_architecture} release APK..."
 
 if [[ "${clean_build}" == true ]]; then
 	# Remove only generated Android artifacts before rebuilding.
@@ -132,7 +138,7 @@ if [[ "${clean_build}" == true ]]; then
 fi
 
 ./gradlew :app:assembleRelease --no-daemon --console=plain \
-	-PreactNativeArchitectures=arm64-v8a \
+	-PreactNativeArchitectures="${release_architecture}" \
 	-PVUNA_TRANSPORT_VERSION_NAME="${release_name#v}" \
 	-PVUNA_TRANSPORT_VERSION_CODE="${release_code}"
 

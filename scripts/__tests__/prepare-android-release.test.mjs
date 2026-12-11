@@ -21,7 +21,9 @@ test("release Gradle configuration runs before variant configuration", () => {
   assert.doesNotMatch(block, /afterEvaluate/);
   assert.match(block, /android\.defaultConfig\.versionCode = transportReleaseVersionCode/);
   assert.match(block, /android\.defaultConfig\.versionName = transportReleaseVersionName/);
-  assert.match(block, /abiFilters 'arm64-v8a'/);
+  assert.match(block, /findProperty\('reactNativeArchitectures'\) \?: 'arm64-v8a'/);
+  assert.match(block, /abiFilters\.clear\(\)/);
+  assert.match(block, /abiFilters\.addAll\(transportArchitectures\)/);
   assert.match(block, /android\.buildTypes\.getByName\('release'\)\.signingConfig = transportReleaseSigning/);
 });
 
