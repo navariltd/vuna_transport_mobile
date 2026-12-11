@@ -5,14 +5,19 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function fixture({ disconnected = false, refreshFails = false, evidence = false, alreadySubmitted = false, uploadFails = false } = {}) {
+function fixture({ disconnected = false, refreshFails = false, evidence = false, alreadySubmitted = false, uploadFails = false, customer = false } = {}) {
   const payload = { tripName: 'TRIP-1', stopName: 'STOP-1', taskName: 'TASK-1', proof: {
     request_id: 'stable-request-id', received_by: 'Depot clerk', items: [
       { source_row: 'RRI-1', batch_no: 'B1', delivered_qty: 2, serial_no: 'S1\nS2' },
     ],
   } };
   if (evidence) Object.assign(payload, { signatureSvg: '<svg/>', photoUri: 'file:///evidence.jpg', photoFilename: 'evidence.jpg' });
-  const operation = { operationId: 'OP-1', operationType: 'submit_transport_pod', payload, status: 'Pending' };
+  if (customer) {
+    payload.pod = { name: 'LOCAL-POD', goods_location: 'Left With Customer', items: [
+      { name: 'LOCAL-ROW', delivery_note_item: 'DNI', delivered_qty: 6, rejected_qty: 4 },
+    ] };
+  }
+  const operation = { operationId: 'OP-1', operationType: customer ? 'submit_pod' : 'submit_transport_pod', payload, status: 'Pending' };
   const calls = [];
   const uploads = [];
   const removed = [];
@@ -22,8 +27,17 @@ function fixture({ disconnected = false, refreshFails = false, evidence = false,
     ['transport-proof:TASK-1', { task: 'TASK-1', docstatus: 0, items: [{ source_row: 'RRI-1', batch_no: 'B1', qty: 10, planned_qty: 10 }] }],
   ]);
   const framework = {
-    '../auth/session': { isConnectivityFailure: (error) => Boolean(error.network) },
+    '../auth/session': { isConnectivityFailure: (error) => Boolean(error.network), MobileAccessError: class extends Error {} },
+    './database': { getOfflineDatabase: async () => ({ runAsync: async () => {} }) },
     '../features/trips/api': {
+      prepareProofOfDelivery: async () => ({ name: 'SERVER-POD', goods_location: '', items: [
+        { name: 'SERVER-ROW', delivery_note_item: 'DNI', delivered_qty: 10, rejected_qty: 0 },
+      ] }),
+      submitProofOfDelivery: async (_trip, _stop, pod) => {
+        calls.push({ pod: structuredClone(pod) });
+        if (disconnected) throw Object.assign(new Error('Offline'), { network: true });
+        return { proof_of_delivery: 'SERVER-POD', trip: { name: 'TRIP-1', stops: [] } };
+      },
       submitTransferProof: async (task, proof) => {
         calls.push({ task, proof: structuredClone(proof) });
         if (disconnected) throw Object.assign(new Error('Offline'), { network: true });
@@ -41,6 +55,7 @@ function fixture({ disconnected = false, refreshFails = false, evidence = false,
       },
     },
     './cache': {
+      getOfflineScope: async () => 'https://example.test|driver@example.test',
       getCachedValue: async (namespace, key) => ({ value: cache.get(`${namespace}:${key}`) }),
       setCachedValue: async (namespace, key, value) => cache.set(`${namespace}:${key}`, value),
     },
@@ -69,6 +84,24 @@ test('queued handover preserves task, stable request ID and exact serial subset'
   assert.equal(context.calls[0].task, 'TASK-1');
   assert.equal(context.calls[0].proof.request_id, 'stable-request-id');
   assert.equal(context.calls[0].proof.items[0].serial_no, 'S1\nS2');
+});
+
+test('customer rejection location survives offline storage and server POD row remapping', async () => {
+  const context = fixture({ customer: true });
+  await context.synchronize();
+  assert.equal(context.calls[0].pod.goods_location, 'Left With Customer');
+  assert.equal(context.calls[0].pod.name, 'SERVER-POD');
+  assert.equal(context.calls[0].pod.items[0].name, 'SERVER-ROW');
+  assert.equal(context.calls[0].pod.items[0].delivered_qty, 6);
+  assert.equal(context.operation.payload.pod.goods_location, 'Left With Customer');
+  assert.equal(context.operation.status, 'Completed');
+});
+
+test('failed customer proof sync retains the explicit location for retry', async () => {
+  const context = fixture({ customer: true, disconnected: true });
+  await assert.rejects(context.synchronize(), /Offline/);
+  assert.equal(context.operation.payload.pod.goods_location, 'Left With Customer');
+  assert.equal(context.operation.status, 'Failed');
 });
 
 test('offline failure keeps evidence queued for retry, not completed', async () => {

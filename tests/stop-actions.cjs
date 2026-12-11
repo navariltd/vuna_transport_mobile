@@ -40,7 +40,7 @@ test('queued and dependent tasks are not offered as the next action', () => {
 test('routes preserve task identity and existing customer delivery screen', () => {
   assert.equal(model.stopActionPath('TRIP', 'STOP', pickup), '/trips/TRIP/tasks/PICKUP?stopName=STOP');
   assert.equal(model.stopActionPath('TRIP', 'STOP', { task_type: 'Customer Delivery' }), '/trips/TRIP/stops/STOP');
-  assert.equal(model.taskActionLabel(pickup), 'Confirm pickup');
+  assert.equal(model.taskActionLabel(pickup), 'Confirm collection');
   assert.equal(model.taskActionLabel(delivery), 'Complete delivery');
 });
 
