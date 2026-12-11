@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import * as Linking from 'expo-linking';
@@ -33,7 +34,7 @@ export default function LegalScreen() {
     if (index >= 0) { setError(''); go(Math.floor(index / PAGE_SIZE)); }
     else setError('No matching license text found.');
   };
-  return <View style={styles.screen}>
+  return <SafeScreen style={styles.screen}>
     <ScreenHeader back title="Legal notices" />
     <View style={styles.header}>
       <Text style={styles.title}>Google Maps & Navigation SDK 8.1.0</Text>
@@ -51,7 +52,7 @@ export default function LegalScreen() {
       </View>
     </View>
     <ScrollView ref={scroll} contentContainerStyle={styles.text}><Text selectable style={styles.body}>{text ? text.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) : error || 'Loading bundled notices…'}</Text></ScrollView>
-  </View>;
+  </SafeScreen>;
 }
 
 const styles = StyleSheet.create({

@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { SafeScreen } from '../../shared/safe_screen';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import { PODForm } from './pod_form';
@@ -8,8 +9,8 @@ import { ScreenHeader, StateView } from '../trips/components';
 import type { ProofOfDeliveryDraft } from '../trips/types';
 import { isConnectivityFailure, MobileAccessError } from '../../auth/session';
 import { enqueueOfflineOperation, getActiveOfflineOperation, getOfflineOperation, updateOfflineOperation, type OfflineOperationStatus } from '../../offline/outbox';
-import { requestOfflineSync, synchronizeOfflineOperation, type OfflinePODPayload } from '../../offline/sync';
-import { cachePendingProofOfDelivery, loadProofOfDeliveryDraft } from '../../offline/trip_repository';
+import { DeferredSyncError, requestOfflineSync, synchronizeOfflineOperation, type OfflinePODPayload } from '../../offline/sync';
+import { loadProofOfDeliveryDraft } from '../../offline/trip_repository';
 
 export default function CustomerConfirmationScreen() {
   const { tripName, stopName } = useLocalSearchParams<{ tripName: string; stopName: string }>();
@@ -48,8 +49,8 @@ export default function CustomerConfirmationScreen() {
         setOperationId(id);
       }
       setStatus('Pending');
-      await cachePendingProofOfDelivery(tripName, stopName, id);
       const result = await synchronizeOfflineOperation(id);
+      if (!('trip' in result)) throw new Error('Unexpected proof synchronization response.');
       const stop = result.trip.stops.find((row) => row.name === stopName);
       if (stop?.tasks?.some((task) => task.task_type !== 'Customer Delivery' && task.status !== 'Cancelled')) {
         router.replace(`/trips/${encodeURIComponent(tripName)}/transfers/${encodeURIComponent(stopName)}?completed=delivery` as never);
@@ -59,13 +60,13 @@ export default function CustomerConfirmationScreen() {
       }
     } catch (exception) {
       if (exception instanceof MobileAccessError) { setStatus('Pending'); throw exception; }
-      if (!isConnectivityFailure(exception)) { setStatus('Needs Attention'); throw exception; }
-      setStatus('Failed'); requestOfflineSync();
+      if (!isConnectivityFailure(exception) && !(exception instanceof DeferredSyncError)) { setStatus('Needs Attention'); throw exception; }
+      setStatus(exception instanceof DeferredSyncError ? 'Pending' : 'Failed'); requestOfflineSync();
       Alert.alert('Saved for synchronization', 'This proof is saved on the device. Completion will be confirmed after synchronization.', [{ text: 'Continue', onPress: () => router.replace(`/trips/${encodeURIComponent(tripName)}` as never) }]);
     }
   };
-  if (loading) return <StateView loading />;
-  if (!pod || error) return <><ScreenHeader back title="Proof of Delivery" /><StateView error={error || 'Proof unavailable.'} onRetry={load} /></>;
-  if (pod.docstatus !== 0) return <><ScreenHeader back title="Proof of Delivery" /><StateView empty="This proof has already been submitted. Return to the delivery details to view it." /></>;
+  if (loading) return <SafeScreen><StateView loading /></SafeScreen>;
+  if (!pod || error) return <SafeScreen><ScreenHeader back title="Proof of Delivery" /><StateView error={error || 'Proof unavailable.'} onRetry={load} /></SafeScreen>;
+  if (pod.docstatus !== 0) return <SafeScreen><ScreenHeader back title="Proof of Delivery" /><StateView empty="This proof has already been submitted. Return to the delivery details to view it." /></SafeScreen>;
   return <PODForm initial={customerForm(pod)} initialSignature={evidence.signatureSvg} initialPhoto={evidence.photoUri && evidence.photoFilename ? { uri: evidence.photoUri, filename: evidence.photoFilename } : null} queuedStatus={status} onSubmit={submit} />;
 }

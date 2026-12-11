@@ -1,13 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import * as Crypto from 'expo-crypto';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { createMaterialRequest, getMobileRequestSetup, searchMaterialRequestItems } from '../../../../features/requests/api';
+import { DRIVER_CHOICES_NOTE, loadDriverMaterialOptions, pendingDriverAction, reviewDriverAction, saveDriverAction, type SavedDriverAction } from '../../../../offline/driver_request_repository';
+import { DriverActionResult } from '../../../../features/requests/driver_action_result';
 import { FieldError, OptionList, RequestScreen, SubmitButton, requestStyles } from '../../../../features/requests/components';
-import type { CreatedMobileRequest, MaterialRequestItemOption, MobileRequestSetup } from '../../../../features/requests/types';
+import type { MaterialRequestItemOption, MobileRequestSetup } from '../../../../features/requests/types';
 import { colors, radius, spacing } from '../../../../shared/theme';
 
 type MaterialRequestLine = {
@@ -21,9 +22,12 @@ type MaterialRequestLine = {
 const MAX_MATERIAL_ROWS = 20;
 
 export default function MaterialRequestScreen() {
-  const { tripName } = useLocalSearchParams<{ tripName: string }>();
+  const { tripName, operationId } = useLocalSearchParams<{ tripName: string; operationId?: string }>();
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   const [setup, setSetup] = useState<MobileRequestSetup | null>(null);
+  const [purposes, setPurposes] = useState<('Purchase' | 'Material Issue')[]>([]);
+  const [choicesIncomplete, setChoicesIncomplete] = useState(false);
+  const [offlineAllowed, setOfflineAllowed] = useState(false);
   const [purpose, setPurpose] = useState<'Purchase' | 'Material Issue'>('Purchase');
   const [warehouse, setWarehouse] = useState('');
   const [availableItems, setAvailableItems] = useState<MaterialRequestItemOption[]>([]);
@@ -33,18 +37,20 @@ export default function MaterialRequestScreen() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [created, setCreated] = useState<CreatedMobileRequest | null>(null);
+  const [created, setCreated] = useState<SavedDriverAction | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const requestId = useRef(Crypto.randomUUID());
+  const submitInFlight = useRef(false);
 
   const load = useCallback(async () => {
     if (!tripName) return;
     try {
       setError('');
-      const requestSetup = await getMobileRequestSetup(tripName);
-      const initialItems = requestSetup.permissions.material_request
-        ? await searchMaterialRequestItems(tripName, '')
-        : [];
+      const pending = operationId ? await reviewDriverAction(operationId, 'create_material_request', tripName) : await pendingDriverAction('create_material_request', tripName);
+      if (pending) { setCreated(pending); return; }
+      const { setup: requestSetup, items: initialItems, policy, incomplete } = await loadDriverMaterialOptions(tripName);
+      setPurposes(policy.purposes);
+      setChoicesIncomplete(incomplete);
+      setOfflineAllowed(policy.offline_allowed);
       setSetup(requestSetup);
       setAvailableItems(initialItems);
     } catch (exception) {
@@ -52,7 +58,7 @@ export default function MaterialRequestScreen() {
     } finally {
       setLoading(false);
     }
-  }, [tripName]);
+  }, [tripName, operationId]);
 
   useEffect(() => { void load(); }, [load]);
   const addItemRow = () => {
@@ -82,13 +88,13 @@ export default function MaterialRequestScreen() {
   };
 
   const submit = async () => {
-    if (!tripName || submitting) return;
+    if (!tripName || operationId || submitInFlight.current || created) return;
     if (!setup?.permissions.material_request) return setError('Your account cannot create Material Requests. Contact your administrator.');
     if (!items.length) return setError('Add at least one Item.');
     const nextFieldErrors: Record<string, string> = {};
     items.forEach((item) => {
       if (!item.option) nextFieldErrors[`${item.id}.option`] = 'Select an Item.';
-      if (!(Number(item.qty) > 0)) nextFieldErrors[`${item.id}.qty`] = 'Enter a quantity greater than zero.';
+      if (!Number.isFinite(Number(item.qty)) || !(Number(item.qty) > 0)) nextFieldErrors[`${item.id}.qty`] = 'Enter a quantity greater than zero.';
       if (!item.scheduleDate) nextFieldErrors[`${item.id}.scheduleDate`] = 'Enter the due date.';
     });
     if (purpose === 'Material Issue' && !warehouse) nextFieldErrors.warehouse = 'Select the source warehouse.';
@@ -97,10 +103,11 @@ export default function MaterialRequestScreen() {
       return setError('Complete the highlighted fields before submitting.');
     }
     setFieldErrors({});
+    submitInFlight.current = true;
     setSubmitting(true);
     setError('');
     try {
-      setCreated(await createMaterialRequest(tripName, {
+      setCreated(await saveDriverAction('create_material_request', tripName, {
         items: items.map((item) => ({
           description: item.description,
           item_code: item.option?.name,
@@ -109,32 +116,25 @@ export default function MaterialRequestScreen() {
         })),
         purpose,
         remarks,
-        request_id: requestId.current,
         warehouse: purpose === 'Material Issue' ? warehouse : undefined,
       }));
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not create the Material Request.');
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };
 
   return <RequestScreen error={error} loading={!fontsLoaded || loading} title="Material Request">
     <StatusBar style="dark" />
-    {created ? <>
-      <Text style={requestStyles.intro}>Your material request has been saved in ERPNext for review.</Text>
-      <Pressable onPress={() => router.back()} style={requestStyles.success}>
-        <Ionicons color={colors.success} name="checkmark-circle" size={34} />
-        <Text style={requestStyles.successTitle}>Material Request created</Text>
-        <Text style={requestStyles.successReference}>{created.name}</Text>
-        <Text style={requestStyles.successText}>Status: {created.status}. Tap to return to the Delivery Trip.</Text>
-      </Pressable>
-    </> : <>
-      <Text style={requestStyles.intro}>Request stock or purchasing support for this trip. The request will be saved as a draft for review.</Text>
+    {created ? <DriverActionResult saved={created} /> : !operationId && setup?.permissions.material_request && offlineAllowed ? <>
+      <Text style={requestStyles.intro}>Request stock or purchasing support for this trip. Save on this device first; sync sends it for review.</Text>
+      <Text style={requestStyles.intro}>{DRIVER_CHOICES_NOTE}{choicesIncomplete ? " Only a subset of choices was downloaded; some items or warehouses are unavailable." : ""}</Text>
       <Text style={requestStyles.label}>Purpose</Text>
       <OptionList
         onSelect={(value) => { setPurpose(value as 'Purchase' | 'Material Issue'); setFieldErrors({}); if (value === 'Purchase') setWarehouse(''); }}
-        options={[{ label: 'Purchase', value: 'Purchase', detail: 'The item needs to be procured.' }, { label: 'Material Issue', value: 'Material Issue', detail: 'The item should be issued from a company warehouse.' }]}
+        options={purposes.map((value) => ({ label: value, value }))}
         selected={purpose}
       />
       {purpose === 'Material Issue' ? <>
@@ -173,8 +173,8 @@ export default function MaterialRequestScreen() {
       })}
       <Text style={requestStyles.label}>Remarks</Text>
       <TextInput multiline onChangeText={setRemarks} placeholder="Why are these materials needed?" placeholderTextColor={colors.faint} style={requestStyles.textArea} value={remarks} />
-      <SubmitButton label="Create Material Request" loading={submitting} onPress={submit} />
-    </>}
+      <SubmitButton label="Save Material Request" loading={submitting} onPress={submit} />
+    </> : <Text style={requestStyles.intro}>Request options are unavailable. Sign in online and sync this trip. If access is still unavailable, contact your administrator.</Text>}
   </RequestScreen>;
 }
 

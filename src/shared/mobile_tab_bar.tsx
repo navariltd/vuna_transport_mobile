@@ -1,6 +1,7 @@
 import { router, usePathname } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export function MobileTabBar() {
   const pathname = usePathname();
@@ -8,7 +9,7 @@ export function MobileTabBar() {
   const profileActive = pathname === '/profile';
 
   return (
-    <View style={styles.bar}>
+    <SafeAreaView edges={['bottom', 'left', 'right']} style={styles.bar}>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: homeActive }} onPress={() => router.navigate('/dashboard')} style={styles.tab}>
         <Ionicons color={homeActive ? '#111111' : '#8A8A84'} name={homeActive ? 'home' : 'home-outline'} size={21} />
         <Text style={[styles.label, homeActive && styles.active]}>Home</Text>
@@ -17,12 +18,12 @@ export function MobileTabBar() {
         <Ionicons color={profileActive ? '#111111' : '#8A8A84'} name={profileActive ? 'person' : 'person-outline'} size={21} />
         <Text style={[styles.label, profileActive && styles.active]}>Profile</Text>
       </Pressable>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { backgroundColor: '#FFFFFF', borderTopColor: '#E2E2DD', borderTopWidth: 1, flexDirection: 'row', justifyContent: 'space-around', paddingBottom: 20, paddingTop: 10 },
+  bar: { backgroundColor: '#FFFFFF', borderTopColor: '#E2E2DD', borderTopWidth: 1, flexDirection: 'row', justifyContent: 'space-around', paddingBottom: 8, paddingTop: 10 },
   tab: { alignItems: 'center', flex: 1, paddingHorizontal: 8, paddingVertical: 4 },
   label: {
     alignSelf: 'stretch',

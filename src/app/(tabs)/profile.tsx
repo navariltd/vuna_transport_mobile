@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -50,7 +51,7 @@ export default function ProfileScreen() {
   };
   if (!fontsLoaded || (!driver && !message)) return <ActivityIndicator color="#111111" style={styles.loading} />;
 
-  return <View style={styles.screen}>
+  return <SafeScreen edges={['top', 'right', 'left']} style={styles.screen}>
     <StatusBar style="dark" />
     <ScrollView
       contentContainerStyle={styles.content}
@@ -75,7 +76,7 @@ export default function ProfileScreen() {
       <Pressable accessibilityRole="button" onPress={() => router.push('/legal' as never)} style={styles.logout}><Text style={styles.logoutText}>Legal notices</Text></Pressable>
       <Pressable disabled={changingSite} onPress={logout} style={styles.logout}><Text style={styles.logoutText}>Log out</Text></Pressable>
     </ScrollView>
-  </View>;
+  </SafeScreen>;
 }
 
 function InfoRow({ label, value }: { label: string; value: string }) {
@@ -83,7 +84,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  loading: { backgroundColor: '#F7F7F5', flex: 1 }, screen: { backgroundColor: '#F7F7F5', flex: 1 }, content: { flexGrow: 1, padding: 28, paddingTop: 64 },
+  loading: { backgroundColor: '#F7F7F5', flex: 1 }, screen: { backgroundColor: '#F7F7F5', flex: 1 }, content: { flexGrow: 1, padding: 28, paddingTop: 16 },
   pageHeader: { alignItems: 'center', flexDirection: 'row', gap: 10 }, logo: { borderRadius: 7, height: 28, width: 28 }, pageTitle: { color: '#111111', fontFamily: 'Inter_700Bold', fontSize: 20 }, title: { color: '#111111', fontFamily: 'Inter_700Bold', fontSize: 32, lineHeight: 39, marginTop: 28 }, subtitle: { color: '#6B6B6B', fontFamily: 'Inter_400Regular', fontSize: 16, lineHeight: 24, marginTop: 16 },
   card: { backgroundColor: '#FFFFFF', borderColor: '#D9D9D4', borderRadius: 16, borderWidth: 1, marginTop: 32, paddingHorizontal: 20 }, infoRow: { borderBottomColor: '#ECECE8', borderBottomWidth: 1, flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 15 }, infoLabel: { color: '#6B6B6B', fontFamily: 'Inter_400Regular', fontSize: 13 }, infoValue: { color: '#111111', fontFamily: 'Inter_500Medium', fontSize: 13, maxWidth: '58%', textAlign: 'right' },
   logout: { alignItems: 'center', borderColor: '#111111', borderRadius: 9, borderWidth: 1, marginTop: 28, minHeight: 50, justifyContent: 'center' }, logoutText: { color: '#111111', fontFamily: 'Inter_600SemiBold', fontSize: 15 },

@@ -4,7 +4,7 @@ module.exports = ({ config }) => {
     !['react-native-maps', '@googlemaps/react-native-navigation-sdk', './plugins/with-runtime-google-maps', 'expo-location'].includes(Array.isArray(plugin) ? plugin[0] : plugin),
   );
   // SDK 58 requires these native plugins; keep the dynamic config idempotent.
-  for (const name of ['expo-font', 'expo-secure-store', 'expo-status-bar', 'expo-asset']) {
+  for (const name of ['expo-font', 'expo-secure-store', 'expo-status-bar', 'expo-asset', 'expo-local-authentication']) {
     if (!plugins.some((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin) === name)) plugins.push(name);
   }
   const androidConfig = { ...config.android?.config };

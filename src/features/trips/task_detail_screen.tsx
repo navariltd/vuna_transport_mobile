@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -44,9 +45,9 @@ export default function TransportTaskScreen() {
     finally { if (current === version.current) { setLoading(false); setRefreshing(false); } }
   }, [tripName, stopName, taskName]);
   useFocusEffect(useCallback(() => { void load(); return () => { version.current += 1; }; }, [load]));
-  if (!fontsLoaded || loading) return <View style={styles.screen}><StateView loading /></View>;
+  if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
   const task = work && stopActions(work.stop, work.pending).find((item) => item.name === taskName);
-  if (!work || !task || error) return <View style={styles.screen}><ScreenHeader back title="Stop action" /><StateView error={error || 'Action unavailable.'} onRetry={load} /></View>;
+  if (!work || !task || error) return <SafeScreen style={styles.screen}><ScreenHeader back title="Stop action" /><StateView error={error || 'Action unavailable.'} onRetry={load} /></SafeScreen>;
   const recorded = proof?.docstatus === 1 || taskFinished(task);
   const next = nextStopAction(work.stop, taskName, work.pending);
   const canComplete = Boolean(task.can_record_proof && proof && proof.docstatus === 0 && !task.queued && !recorded && !task.blocked_reason);
@@ -55,7 +56,7 @@ export default function TransportTaskScreen() {
   const items: TransferProof['items'] = proof?.items || (task.items || []).map((item) => ({ ...item, source_row: item.item_code, planned_qty: item.qty }));
   const reference = proof?.reference_name || task.reference_name || task.return_request || 'Document pending';
   const status = task.queued ? task.status : proof?.docstatus === 1 ? proof.outcome || 'Completed' : task.status;
-  return <View style={styles.screen}><StatusBar style="dark" />
+  return <SafeScreen style={styles.screen}><StatusBar style="dark" />
     <ScrollView removeClippedSubviews={false} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}>
       <ScreenHeader back title={taskTitle(task)} />
       <StopLocation stop={work.stop} party={task.party_name} tripName={tripName} />
@@ -85,5 +86,5 @@ export default function TransportTaskScreen() {
       {(recorded || task.queued) && next ? <Pressable style={task.queued ? styles.outline : styles.primary} onPress={() => router.replace(stopActionPath(tripName, stopName, next) as never)}><Text style={task.queued ? styles.outlineText : styles.primaryText}>Next task · {taskTitle(next)}</Text></Pressable> : null}
       <Pressable style={styles.outline} onPress={() => router.replace(`/trips/${encodeURIComponent(tripName)}/transfers/${encodeURIComponent(stopName)}?completed=${encodeURIComponent(proof?.name || completed || 'review')}` as never)}><Text style={styles.outlineText}>All actions at this stop</Text></Pressable>
     </View>
-  </View>;
+  </SafeScreen>;
 }

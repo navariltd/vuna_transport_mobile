@@ -36,20 +36,21 @@ export type TransferProofItem = {
   rejected_goods_handling?: string;
 };
 export type TransferProof = { name?: string; docstatus: number; task: string; task_type: string; capture_identity?: boolean; return_request?: string; return_context?: string; reference_doctype?: string; reference_name?: string; received_by?: string; receiver_phone?: string; signature?: string; delivery_photo?: string; rejection_reasons?: string[]; delivery_datetime?: string; remarks?: string; outcome?: string; status?: string; items: TransferProofItem[] };
-export async function prepareTransferProof(taskName: string, saveDraft = false): Promise<TransferProof> {
+export async function prepareTransferProof(taskName: string, saveDraft = false, ownerScope?: string): Promise<TransferProof> {
   return callMobileMethod('vuna_transport.api.prepare_mobile_transport_proof',
-    { ...(await deviceArgs()), task_name: taskName, save_draft: saveDraft }, 'Could not load Proof of Delivery.');
+    { ...(await deviceArgs()), task_name: taskName, save_draft: saveDraft }, 'Could not load Proof of Delivery.', undefined, ownerScope);
 }
-export async function submitTransferProof(taskName: string, payload: Record<string, unknown>): Promise<{ name: string; outcome: string }> {
+export async function submitTransferProof(taskName: string, payload: Record<string, unknown>, ownerScope?: string): Promise<{ name: string; outcome: string }> {
   return callMobileMethod('vuna_transport.api.submit_mobile_transport_proof',
-    { ...(await deviceArgs()), task_name: taskName, payload }, 'Could not submit transfer confirmation.');
+    { ...(await deviceArgs()), task_name: taskName, payload }, 'Could not submit transfer confirmation.', undefined, ownerScope);
 }
 
-export async function getTripDetails(tripName: string): Promise<{ trip: DeliveryTrip }> {
+export async function getTripDetails(tripName: string, ownerScope?: string): Promise<{ trip: DeliveryTrip }> {
   return callMobileMethod(
     'vuna_transport.api.get_mobile_delivery_trip_details',
     { ...(await deviceArgs()), trip_name: tripName },
     'Could not load the Delivery Trip.',
+    undefined, ownerScope,
   );
 }
 
@@ -69,12 +70,19 @@ export async function getNavigationDestination(tripName: string, stopName: strin
     { ...(await deviceArgs()), trip_name: tripName, stop_name: stopName }, 'In-app navigation is unavailable. You can still complete this stop.');
 }
 
-export async function startDeliveryTrip(tripName: string): Promise<{ trip: DeliveryTrip }> {
+export async function startDeliveryTrip(tripName: string, requestId?: string, occurredAt?: string, ownerScope?: string): Promise<{ trip: Partial<DeliveryTrip> & Pick<DeliveryTrip, 'name'> }> {
   return callMobileMethod(
     'vuna_transport.api.start_mobile_trip',
-    { ...(await deviceArgs()), trip_name: tripName },
+    { ...(await deviceArgs()), trip_name: tripName, request_id: requestId, occurred_at: occurredAt },
     'Could not start the Delivery Trip.',
+    undefined, ownerScope,
   );
+}
+
+export async function completeDeliveryTrip(tripName: string, requestId: string, occurredAt: string, ownerScope?: string): Promise<{ trip: Partial<DeliveryTrip> & Pick<DeliveryTrip, 'name'> }> {
+  return callMobileMethod('vuna_transport.api.complete_mobile_trip',
+    { ...(await deviceArgs()), trip_name: tripName, request_id: requestId, occurred_at: occurredAt },
+    'Could not complete the Delivery Trip.', undefined, ownerScope);
 }
 
 export async function getTripIncidents(tripName: string): Promise<MobileTripIncidents> {
@@ -88,11 +96,13 @@ export async function getTripIncidents(tripName: string): Promise<MobileTripInci
 export async function reportTripIncident(
   tripName: string,
   payload: Record<string, unknown>,
+  ownerScope?: string,
 ): Promise<{ incident: string; created: boolean }> {
   return callMobileMethod(
     'vuna_transport.api.report_mobile_incident',
     { ...(await deviceArgs()), trip_name: tripName, payload },
     'Could not report the Vehicle Incident.',
+    undefined, ownerScope,
   );
 }
 
@@ -127,11 +137,13 @@ export async function getDeliveryNoteDetails(
 export async function prepareProofOfDelivery(
   tripName: string,
   stopName: string,
+  ownerScope?: string,
 ): Promise<ProofOfDeliveryDraft> {
   return callMobileMethod(
     'vuna_transport.api.prepare_mobile_pod',
     { ...(await deviceArgs()), trip_name: tripName, stop_name: stopName },
     'Could not prepare Proof of Delivery.',
+    undefined, ownerScope,
   );
 }
 
@@ -139,6 +151,7 @@ export async function submitProofOfDelivery(
   tripName: string,
   stopName: string,
   payload: ProofOfDeliveryDraft,
+  ownerScope?: string,
 ): Promise<{ proof_of_delivery: string; status: string; trip: DeliveryTrip }> {
   return callMobileMethod(
     'vuna_transport.api.submit_mobile_pod',
@@ -149,6 +162,7 @@ export async function submitProofOfDelivery(
       payload,
     },
     'Could not submit Proof of Delivery.',
+    undefined, ownerScope,
   );
 }
 
@@ -160,6 +174,7 @@ export async function uploadPODAttachment(
   content: string,
   filename: string,
   contentEncoding: 'base64' | 'text' = 'base64',
+  ownerScope?: string,
 ): Promise<{ file_url: string; fieldname: string }> {
   return callMobileMethod(
     'vuna_transport.api.upload_mobile_pod_file',
@@ -175,5 +190,6 @@ export async function uploadPODAttachment(
     },
     'Could not upload the Proof of Delivery attachment.',
     120000,
+    ownerScope,
   );
 }

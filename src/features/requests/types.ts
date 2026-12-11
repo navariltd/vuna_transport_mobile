@@ -1,3 +1,19 @@
+export type DriverOfflineActionSetup = {
+  version: 1;
+  trip: { name: string; company: string };
+  incident_setup: { incident_types: string[]; severities: string[] };
+  request_setup: MobileRequestSetup;
+  material_items: MaterialRequestItemOption[];
+  material_items_complete: boolean;
+  material_items_partial?: boolean;
+  warehouses_complete: boolean;
+  policy: {
+    material_request: { offline_allowed: boolean; purposes: ('Purchase' | 'Material Issue')[]; max_items: number };
+    fuel_authorization: { included: false; managed_by: string };
+    revalidate_on_post: boolean;
+  };
+};
+
 export type MobileRequestSetup = {
   trip: { name: string; company: string };
   driver: { name: string; employee?: string };

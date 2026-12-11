@@ -5,6 +5,7 @@ import { getOfflineDatabase } from './database';
 export type OfflineOperationStatus = 'Pending' | 'Syncing' | 'Failed' | 'Needs Attention' | 'Completed';
 
 export type OfflineOperation<T = Record<string, unknown>> = {
+  scope: string;
   operationId: string;
   operationType: string;
   entityKey: string;
@@ -38,8 +39,8 @@ export async function enqueueOfflineOperation<T>(operationType: string, entityKe
   return operationId;
 }
 
-export async function getOfflineOperation(operationId: string): Promise<OfflineOperation | null> {
-  const scope = await getOfflineScope();
+export async function getOfflineOperation(operationId: string, ownerScope?: string): Promise<OfflineOperation | null> {
+  const scope = ownerScope ?? await getOfflineScope();
   if (!scope) return null;
   const database = await getOfflineDatabase();
   const row = await database.getFirstAsync<{
@@ -60,7 +61,7 @@ export async function getOfflineOperation(operationId: string): Promise<OfflineO
     scope,
     operationId,
   );
-  return row ? mapOperation(row) : null;
+  return row ? mapOperation(row, scope) : null;
 }
 
 export async function getActiveOfflineOperation(operationType: string, entityKey: string) {
@@ -78,7 +79,7 @@ export async function getActiveOfflineOperation(operationType: string, entityKey
     operationType,
     entityKey,
   );
-  return row ? mapOperation(row) : null;
+  return row ? mapOperation(row, scope) : null;
 }
 
 export async function getOfflineOperations(limit = 100): Promise<OfflineOperation[]> {
@@ -101,10 +102,10 @@ export async function getOfflineOperations(limit = 100): Promise<OfflineOperatio
     scope,
     Math.min(Math.max(limit, 1), 200),
   );
-  return rows.map(mapOperation);
+  return rows.map((row) => mapOperation(row, scope));
 }
 
-export async function getPendingOfflineOperations(limit = 50): Promise<OfflineOperation[]> {
+export async function getPendingOfflineOperations(limit = 50, excludedIds: string[] = []): Promise<OfflineOperation[]> {
   const scope = await getOfflineScope();
   if (!scope) return [];
 
@@ -124,22 +125,25 @@ export async function getPendingOfflineOperations(limit = 50): Promise<OfflineOp
             last_error, created_at, updated_at
        FROM offline_outbox
       WHERE scope = ? AND status IN ('Pending', 'Failed')
-      ORDER BY created_at ASC
+        AND operation_id NOT IN (SELECT value FROM json_each(?))
+      ORDER BY created_at ASC, rowid ASC
       LIMIT ?`,
     scope,
+    JSON.stringify(excludedIds),
     Math.min(Math.max(limit, 1), 100),
   );
-  return rows.map(mapOperation);
+  return rows.map((row) => mapOperation(row, scope));
 }
 
 export async function updateOfflineOperation(
   operationId: string,
   values: { payload?: unknown; status?: OfflineOperationStatus; lastError?: string | null; incrementAttempts?: boolean },
+  ownerScope?: string,
 ) {
-  const scope = await getOfflineScope();
+  const scope = ownerScope ?? await getOfflineScope();
   if (!scope) return;
   const database = await getOfflineDatabase();
-  const current = await getOfflineOperation(operationId);
+  const current = await getOfflineOperation(operationId, scope);
   if (!current) return;
   await database.runAsync(
     `UPDATE offline_outbox
@@ -168,6 +172,47 @@ export async function getPendingOfflineOperationCount() {
   return row?.count || 0;
 }
 
+/** Preserve capture order within a trip, including operations needing human review. */
+export async function getEarlierTripOperation(operation: OfflineOperation): Promise<OfflineOperation | null> {
+  const tripName = (operation.payload as { tripName?: string }).tripName;
+  if (!tripName) return null;
+  const database = await getOfflineDatabase();
+  const row = await database.getFirstAsync<OfflineOperationRow>(
+    `SELECT operation_id, operation_type, entity_key, payload, status, attempt_count,
+            last_error, created_at, updated_at FROM offline_outbox
+       WHERE scope = ? AND status != 'Completed'
+         AND json_extract(payload, '$.tripName') = ?
+         AND rowid < (SELECT rowid FROM offline_outbox WHERE scope = ? AND operation_id = ?)
+       ORDER BY rowid ASC LIMIT 1`,
+    operation.scope, tripName, operation.scope, operation.operationId,
+  );
+  return row ? mapOperation(row, operation.scope) : null;
+}
+
+export async function hasOutstandingTripOperations(tripName: string) {
+  const scope = await getOfflineScope();
+  if (!scope) return true;
+  const database = await getOfflineDatabase();
+  const row = await database.getFirstAsync<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM offline_outbox WHERE scope = ? AND status != 'Completed' AND json_extract(payload, '$.tripName') = ?",
+    scope, tripName,
+  );
+  return Boolean(row?.count);
+}
+
+export async function getTripOfflineOperations(tripName: string): Promise<OfflineOperation[]> {
+  const scope = await getOfflineScope();
+  if (!scope) return [];
+  const database = await getOfflineDatabase();
+  const rows = await database.getAllAsync<OfflineOperationRow>(
+    `SELECT operation_id, operation_type, entity_key, payload, status, attempt_count,
+            last_error, created_at, updated_at FROM offline_outbox
+       WHERE scope = ? AND status != 'Completed' AND json_extract(payload, '$.tripName') = ?
+       ORDER BY rowid ASC`, scope, tripName,
+  );
+  return rows.map((row) => mapOperation(row, scope));
+}
+
 export async function clearCompletedOfflineOperations() {
   const scope = await getOfflineScope();
   if (!scope) return;
@@ -190,8 +235,9 @@ type OfflineOperationRow = {
   updated_at: string;
 };
 
-function mapOperation(row: OfflineOperationRow): OfflineOperation {
+function mapOperation(row: OfflineOperationRow, scope: string): OfflineOperation {
   return {
+    scope,
     operationId: row.operation_id,
     operationType: row.operation_type,
     entityKey: row.entity_key,

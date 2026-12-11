@@ -1,18 +1,26 @@
 import { type PropsWithChildren, useEffect, useState } from 'react';
-import { isConnectivityFailure, MobileAccessError } from '../auth/session';
+import { getSession, isConnectivityFailure, MobileAccessError, subscribeToSessionChange } from '../auth/session';
 import { getOfflineDatabase } from './database';
-import { getTripDetails, prepareProofOfDelivery, prepareTransferProof, submitProofOfDelivery, submitTransferProof, uploadPODAttachment, type TransferProof } from '../features/trips/api';
+import { completeDeliveryTrip, startDeliveryTrip, reportTripIncident, getTripDetails, prepareProofOfDelivery, prepareTransferProof, submitProofOfDelivery, submitTransferProof, uploadPODAttachment, type TransferProof } from '../features/trips/api';
+import { createMaterialRequest } from '../features/requests/api';
 import type { DeliveryTrip, ProofOfDeliveryDraft } from '../features/trips/types';
 import { useConnectivity } from './connectivity';
 import { readPODPhotoBase64, removePODPhoto } from './files';
 import {
   getOfflineOperation,
+  getEarlierTripOperation,
   getPendingOfflineOperations,
   type OfflineOperation,
   updateOfflineOperation,
 } from './outbox';
 import { cacheSynchronizedTrip } from './trip_repository';
 import { getCachedValue, getOfflineScope, setCachedValue } from './cache';
+import { acknowledgeOperation } from './acknowledgement';
+import { beginSyncActivity } from './sync_activity';
+import { subscribeToOfflineWorkspace } from '../auth/offline_workspace';
+
+export class DeferredSyncError extends Error {}
+export type OfflineActionPayload = { tripName: string; occurredAt?: string; payload?: Record<string, unknown>; photoUri?: string; photoFilename?: string };
 
 export type OfflineTransportPODPayload = {
   tripName: string;
@@ -50,11 +58,13 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     const listener = () => setRequestVersion((current) => current + 1);
     listeners.add(listener);
-    return () => { listeners.delete(listener); };
+    const unsubscribe = subscribeToSessionChange(listener);
+    const unlockChange = subscribeToOfflineWorkspace(listener);
+    return () => { listeners.delete(listener); unsubscribe(); unlockChange(); };
   }, []);
 
   useEffect(() => {
-    if (!isOffline) void synchronizePendingOperations();
+    if (!isOffline) void synchronizePendingOperations().catch(() => undefined);
   }, [isOffline, requestVersion]);
 
   return children;
@@ -82,12 +92,19 @@ async function loadAndSynchronizeOperation(operationId: string) {
 }
 
 async function runSynchronization() {
-  const operations = await getPendingOfflineOperations();
-  for (const operation of operations) {
-    try {
-      await synchronizeOfflineOperation(operation.operationId);
-    } catch (error) {
-      if (isConnectivityFailure(error) || error instanceof MobileAccessError) break;
+  // Local unlocking never authorizes network writes or restores an expired SID.
+  if (!await getSession()) return;
+  const attempted = new Set<string>();
+  while (true) {
+    const operations = await getPendingOfflineOperations(100, [...attempted]);
+    if (!operations.length) return;
+    for (const operation of operations) {
+      attempted.add(operation.operationId);
+      try {
+        await synchronizeOfflineOperation(operation.operationId);
+      } catch (error) {
+        if (isConnectivityFailure(error) || error instanceof MobileAccessError) return;
+      }
     }
   }
 }
@@ -95,12 +112,30 @@ async function runSynchronization() {
 async function synchronizeOperation(operation: OfflineOperation) {
   const scope = await getOfflineScope();
   if (!scope) throw new MobileAccessError('expired', 'Please sign in again to sync saved work.');
+  if (operation.scope !== scope) throw new MobileAccessError('expired', 'This saved operation belongs to another account or site.');
+  if (operation.status === 'Completed') throw new Error('This operation is already synchronized.');
+  let earlier = await getEarlierTripOperation(operation);
+  while (earlier) {
+    if (earlier.status === 'Needs Attention') throw new DeferredSyncError('An earlier action for this trip needs attention in Sync Center.');
+    try { await synchronizeOfflineOperation(earlier.operationId); }
+    catch (error) {
+      if (isConnectivityFailure(error) || error instanceof MobileAccessError) throw error;
+      throw new DeferredSyncError('Waiting for an earlier action on this trip. Review Sync Center.');
+    }
+    earlier = await getEarlierTripOperation(operation);
+  }
+  if (await getOfflineScope() !== operation.scope) throw new MobileAccessError('expired', 'Sign in to the original account to synchronize this work.');
+  const finishSync = beginSyncActivity(scope, 'upload');
+  try {
   await updateOfflineOperation(operation.operationId, {
     status: 'Syncing',
     lastError: null,
     incrementAttempts: true,
-  });
+  }, scope);
   try {
+    if (['start_trip', 'complete_trip', 'report_incident', 'create_material_request'].includes(operation.operationType)) {
+      return await synchronizeDriverAction(operation as OfflineOperation<OfflineActionPayload>);
+    }
     if (operation.operationType === 'submit_pod') {
       return await synchronizePOD(operation as OfflineOperation<OfflinePODPayload>);
     }
@@ -123,30 +158,58 @@ async function synchronizeOperation(operation: OfflineOperation) {
     await updateOfflineOperation(operation.operationId, {
       status: isConnectivityFailure(error) ? 'Failed' : 'Needs Attention',
       lastError: message,
-    });
+    }, scope);
     throw error;
   }
+  } finally {
+    finishSync();
+  }
+}
+
+async function synchronizeDriverAction(operation: OfflineOperation<OfflineActionPayload>) {
+  const { tripName, occurredAt, payload = {}, photoUri, photoFilename } = operation.payload;
+  const data = operation.operationType === 'report_incident' && photoUri && photoFilename
+    ? { ...payload, attachment: { filename: photoFilename, content: await readPODPhotoBase64(photoUri), content_encoding: 'base64' } }
+    : payload;
+  let response: Record<string, unknown>;
+  if (operation.operationType === 'start_trip') response = await startDeliveryTrip(tripName, operation.operationId, occurredAt, operation.scope);
+  else if (operation.operationType === 'complete_trip') response = await completeDeliveryTrip(tripName, operation.operationId, occurredAt || operation.createdAt, operation.scope);
+  else if (operation.operationType === 'report_incident') response = await reportTripIncident(tripName, { ...data, request_id: operation.operationId }, operation.scope);
+  else response = await createMaterialRequest(tripName, { ...payload, request_id: operation.operationId }, operation.scope);
+  // Acknowledgement must survive lease expiry and failed follow-up downloads.
+  await acknowledgeOperation(operation, response);
+  try { removePODPhoto(photoUri); } catch { /* Accepted evidence is already attached on the server. */ }
+  if (await getOfflineScope() === operation.scope) {
+    try { await cacheSynchronizedTrip((await getTripDetails(tripName, operation.scope)).trip); }
+    catch { /* Server acceptance is final; refresh must never recreate an action. */ }
+  }
+  return { server_result: response };
 }
 
 async function synchronizeTransportPOD(operation: OfflineOperation<OfflineTransportPODPayload>) {
   let payload = operation.payload;
   const cached = await getCachedValue<{ trip: DeliveryTrip }>('delivery-trip', payload.tripName);
-  let trip = cached?.value.trip || (await getTripDetails(payload.tripName)).trip;
+  let trip = cached?.value.trip || (await getTripDetails(payload.tripName, operation.scope)).trip;
   if (payload.signatureSvg || payload.photoUri) {
     // Only persist a draft when uploading evidence, never merely by viewing a
     // stop. Retrying a submitted proof must not attempt another file upload.
-    const prepared = await prepareTransferProof(payload.taskName, true);
+    const prepared = await prepareTransferProof(payload.taskName, true, operation.scope);
     if (!prepared.name || prepared.task !== payload.taskName) throw new Error('The evidence draft does not match this task.');
     if (prepared.docstatus === 0) {
       payload = { ...payload, serverPodName: prepared.name };
-      await updateOfflineOperation(operation.operationId, { payload });
-      if (payload.signatureSvg) await uploadPODAttachment(payload.tripName, payload.stopName, prepared.name, 'signature', payload.signatureSvg, `signature-${prepared.name}.svg`, 'text');
-      if (payload.photoUri && payload.photoFilename) await uploadPODAttachment(payload.tripName, payload.stopName, prepared.name, 'delivery_photo', await readPODPhotoBase64(payload.photoUri), payload.photoFilename);
+      await updateOfflineOperation(operation.operationId, { payload }, operation.scope);
+      if (payload.signatureSvg) await uploadPODAttachment(payload.tripName, payload.stopName, prepared.name, 'signature', payload.signatureSvg, `signature-${prepared.name}.svg`, 'text', operation.scope);
+      if (payload.photoUri && payload.photoFilename) await uploadPODAttachment(payload.tripName, payload.stopName, prepared.name, 'delivery_photo', await readPODPhotoBase64(payload.photoUri), payload.photoFilename, 'base64', operation.scope);
     }
   }
-  const result = await submitTransferProof(payload.taskName, payload.proof);
-  await updateOfflineOperation(operation.operationId, { status: 'Completed', lastError: null });
+  const result = await submitTransferProof(payload.taskName, payload.proof, operation.scope);
+  await acknowledgeOperation(operation, result, {
+    ...trip,
+    stops: trip.stops.map((stop) => ({ ...stop, tasks: stop.tasks?.map((task) =>
+      task.name === payload.taskName ? { ...task, status: 'Proof Submitted', can_record_proof: false } : task) })),
+  });
   try { removePODPhoto(payload.photoUri); } catch { /* Local cleanup must not reopen a posted handover. */ }
+  if (await getOfflineScope() !== operation.scope) return { ...result, trip };
   // Posting has succeeded. A failed refresh must never turn it into another
   // handover or cause a new request ID to be generated.
   try {
@@ -162,9 +225,9 @@ async function synchronizeTransportPOD(operation: OfflineOperation<OfflineTransp
         }),
       });
     }
-    trip = (await getTripDetails(payload.tripName)).trip;
+    trip = (await getTripDetails(payload.tripName, operation.scope)).trip;
     await cacheSynchronizedTrip(trip);
-    const confirmed = await prepareTransferProof(payload.taskName);
+    const confirmed = await prepareTransferProof(payload.taskName, false, operation.scope);
     await setCachedValue('transport-proof', payload.taskName, confirmed);
   } catch { /* The submitted proof will be refreshed on the next online visit. */ }
   return { ...result, trip };
@@ -174,11 +237,11 @@ async function synchronizePOD(operation: OfflineOperation<OfflinePODPayload>) {
   let payload = operation.payload;
   let serverPOD = payload.serverPodName
     ? { ...payload.pod, name: payload.serverPodName }
-    : await prepareProofOfDelivery(payload.tripName, payload.stopName);
+    : await prepareProofOfDelivery(payload.tripName, payload.stopName, operation.scope);
 
   if (!payload.serverPodName) {
     payload = { ...payload, serverPodName: serverPOD.name };
-    await updateOfflineOperation(operation.operationId, { payload });
+    await updateOfflineOperation(operation.operationId, { payload }, operation.scope);
   }
 
   let signature: string | undefined;
@@ -193,6 +256,7 @@ async function synchronizePOD(operation: OfflineOperation<OfflinePODPayload>) {
           payload.signatureSvg,
           `signature-${serverPOD.name}.svg`,
           'text',
+          operation.scope,
         )
       : null,
     payload.photoUri && payload.photoFilename
@@ -204,6 +268,7 @@ async function synchronizePOD(operation: OfflineOperation<OfflinePODPayload>) {
             'delivery_photo',
             content,
             payload.photoFilename!,
+            'base64', operation.scope,
           ),
         )
       : null,
@@ -227,11 +292,11 @@ async function synchronizePOD(operation: OfflineOperation<OfflinePODPayload>) {
     }),
   };
 
-  const result = await submitProofOfDelivery(payload.tripName, payload.stopName, serverPOD);
-  await Promise.all([
-    updateOfflineOperation(operation.operationId, { status: 'Completed', lastError: null }),
-    cacheSynchronizedTrip(result.trip),
-  ]);
-  removePODPhoto(payload.photoUri);
+  const result = await submitProofOfDelivery(payload.tripName, payload.stopName, serverPOD, operation.scope);
+  await acknowledgeOperation(operation, result);
+  try {
+    if (await getOfflineScope() === operation.scope) await cacheSynchronizedTrip(result.trip);
+    removePODPhoto(payload.photoUri);
+  } catch { /* Local refresh/cleanup must not turn an accepted POD into a retry. */ }
   return result;
 }

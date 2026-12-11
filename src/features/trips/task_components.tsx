@@ -46,7 +46,7 @@ export function StopActionCard({ task, number, onPress }: { task: TransportTask;
 
 export const taskStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.xl, paddingTop: 58, paddingBottom: 130 },
+  content: { padding: spacing.xl, paddingTop: 16, paddingBottom: 24 },
   map: { marginHorizontal: -spacing.xl, marginTop: spacing.lg },
   place: { fontFamily: 'Inter_700Bold', fontSize: 23, color: colors.ink, marginTop: spacing.lg },
   eyebrow: { fontFamily: 'Inter_600SemiBold', fontSize: 10, color: colors.muted, letterSpacing: 1 },
@@ -67,7 +67,7 @@ export const taskStyles = StyleSheet.create({
   warning: { color: colors.warning, fontFamily: 'Inter_500Medium', fontSize: 12, lineHeight: 18, marginTop: 9 },
   notice: { backgroundColor: colors.warningSoft, padding: spacing.md, borderRadius: radius.md, marginTop: spacing.lg },
   success: { backgroundColor: colors.successSoft, padding: spacing.md, borderRadius: radius.md, marginTop: spacing.lg },
-  footer: { backgroundColor: colors.surface, paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: 28, borderTopWidth: 1, borderTopColor: colors.border, gap: 10 },
+  footer: { backgroundColor: colors.surface, paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: 16, borderTopWidth: 1, borderTopColor: colors.border, gap: 10 },
   primary: { backgroundColor: colors.ink, borderRadius: radius.sm, minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: spacing.md },
   primaryText: { color: colors.surface, fontFamily: 'Inter_600SemiBold', fontSize: 15 },
   itemList: { borderColor: colors.border, borderWidth: 1, borderRadius: radius.md, backgroundColor: colors.surface, overflow: 'hidden' },

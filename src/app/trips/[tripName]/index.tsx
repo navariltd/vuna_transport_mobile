@@ -1,3 +1,5 @@
+import { SafeScreen } from '../../../shared/safe_screen';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -6,9 +8,10 @@ import { useCallback, useState } from 'react';
 import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { DeliveryStopCard, ScreenHeader, SemiCircleTripProgress, StateView, StatusBadge, formatDateTime } from '../../../features/trips/components';
 import { TaskErrorBanner } from '../../../features/requests/components';
-import { startDeliveryTrip } from '../../../features/trips/api';
 import type { DeliveryTrip } from '../../../features/trips/types';
-import { cacheStartedTrip, loadTripDetails } from '../../../offline/trip_repository';
+import { loadTripDetails } from '../../../offline/trip_repository';
+import { recordTripAction } from '../../../offline/trip_actions';
+import { canCompleteOfflineTrip } from '../../../offline/trip_state';
 import { colors, spacing } from '../../../shared/theme';
 import { TripMap } from '../../../features/trips/trip_map';
 
@@ -25,11 +28,11 @@ export default function DeliveryTripScreen() {
   const [actionError, setActionError] = useState('');
   const [mapVisible, setMapVisible] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     if (!tripName) return;
     try {
       setError('');
-      const result = await loadTripDetails(tripName);
+      const result = await loadTripDetails(tripName, refresh);
       setTrip(result.data.trip);
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load the Delivery Trip.');
@@ -41,34 +44,32 @@ export default function DeliveryTripScreen() {
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  const startTrip = async () => {
+  const recordAction = async (action: 'start_trip' | 'complete_trip') => {
     if (!tripName || actionLoading) return;
     setActionLoading(true);
     setActionError('');
     try {
-      const result = await startDeliveryTrip(tripName);
-      setTrip((current) => current ? { ...current, ...result.trip } : current);
-      await cacheStartedTrip(result.trip);
+      await recordTripAction(tripName, action);
       await load();
     } catch (exception) {
-      setActionError(exception instanceof Error ? exception.message : 'Could not start the Delivery Trip.');
+      setActionError(exception instanceof Error ? exception.message : 'Could not save the trip action.');
     } finally {
       setActionLoading(false);
     }
   };
 
-  if (!fontsLoaded || loading) return <View style={styles.screen}><StateView loading /></View>;
-  if (error || !trip) return <View style={styles.screen}><ScreenHeader back title="Delivery Trip" /><StateView error={error || 'Delivery Trip not found.'} onRetry={load} /></View>;
+  if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
+  if (error || !trip) return <SafeScreen style={styles.screen}><ScreenHeader back title="Delivery Trip" /><StateView error={error || 'Delivery Trip not found.'} onRetry={load} /></SafeScreen>;
 
   const currentStop = focusStop || trip.next_stop;
   const tripCompleted = Boolean(trip.actual_completion) || trip.status.toLowerCase() === 'completed';
   return (
-    <View style={styles.screen}>
+    <SafeScreen style={styles.screen}>
       <StatusBar style="dark" />
       <ScrollView
         removeClippedSubviews={false}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={colors.ink} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} tintColor={colors.ink} />}
       >
         <ScreenHeader back title="Delivery Trip" />
         <View style={styles.tripOverview}>
@@ -83,11 +84,16 @@ export default function DeliveryTripScreen() {
           <SemiCircleTripProgress completed={trip.completed_stop_count} total={trip.stop_count} />
         </View>
 
-        {trip.actions?.can_start ? <Pressable disabled={actionLoading} onPress={() => void startTrip()} style={[styles.primaryAction, actionLoading && styles.actionDisabled]}>
+        {trip.offline_status ? <Text accessibilityRole="alert" style={styles.departure}>{trip.offline_status === 'Needs Attention' ? 'Saved actions need attention in Sync Center.' : 'Saved on this phone · awaiting synchronization'}</Text> : null}
+        {trip.actions?.can_start ? <Pressable disabled={actionLoading} onPress={() => void recordAction('start_trip')} style={[styles.primaryAction, actionLoading && styles.actionDisabled]}>
           <Ionicons color={colors.surface} name="play" size={19} />
           <Text style={styles.primaryActionText}>{actionLoading ? 'Starting trip…' : 'Start trip'}</Text>
         </Pressable> : null}
-        {actionError ? <TaskErrorBanner message={actionError} title="Could not start the trip" /> : null}
+        {canCompleteOfflineTrip(trip) ? <Pressable accessibilityRole="button" disabled={actionLoading} onPress={() => void recordAction('complete_trip')} style={[styles.primaryAction, actionLoading && styles.actionDisabled]}>
+          <Ionicons color={colors.surface} name="checkmark" size={19} />
+          <Text style={styles.primaryActionText}>{actionLoading ? 'Saving…' : 'Complete trip'}</Text>
+        </Pressable> : null}
+        {actionError ? <TaskErrorBanner message={actionError} title="Trip action needs attention" /> : null}
 
         <View style={styles.sectionHeading}>
           <View style={styles.headerActions}>
@@ -119,6 +125,7 @@ export default function DeliveryTripScreen() {
         ))}
       </ScrollView>
       <Modal animationType="fade" onRequestClose={() => setRequestMenuOpen(false)} transparent visible={requestMenuOpen}>
+        <SafeAreaProvider><SafeScreen>
         <Pressable onPress={() => setRequestMenuOpen(false)} style={styles.modalBackdrop}>
           <Pressable onPress={(event) => event.stopPropagation()} style={styles.requestSheet}>
             <View style={styles.sheetHandle} />
@@ -136,14 +143,15 @@ export default function DeliveryTripScreen() {
             </Pressable>
           </Pressable>
         </Pressable>
+        </SafeScreen></SafeAreaProvider>
       </Modal>
-    </View>
+    </SafeScreen>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  content: { padding: spacing.xl, paddingBottom: 48, paddingTop: 58 },
+  content: { padding: spacing.xl, paddingBottom: 48, paddingTop: 16 },
   tripOverview: { alignItems: 'center', flexDirection: 'row', gap: 16, marginTop: spacing.lg },
   tripDetails: { flex: 1 },
   tripHeading: { alignItems: 'center', flexDirection: 'row', gap: 8 },

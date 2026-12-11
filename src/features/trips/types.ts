@@ -57,6 +57,7 @@ export type DeliveryStop = {
 };
 
 export type TransportTask = {
+  modified?: string;
   name: string;
   task_type: string;
   operation_label?: string;
@@ -73,6 +74,7 @@ export type TransportTask = {
 };
 
 export type DeliveryTrip = {
+  offline_status?: 'Awaiting Sync' | 'Needs Attention';
   name: string;
   status: string;
   erpnext_status?: string;
@@ -90,6 +92,7 @@ export type DeliveryTrip = {
   actions?: {
     can_start: boolean;
     can_report_incident: boolean;
+    can_complete?: boolean;
   };
   stops: DeliveryStop[];
 };

@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { randomUUID } from 'expo-crypto';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -11,7 +12,7 @@ import { captureDeviceLocation } from '../../shared/device_location';
 import { taskStyles } from './task_components';
 import { isConnectivityFailure } from '../../auth/session';
 import { enqueueOfflineOperation } from '../../offline/outbox';
-import { requestOfflineSync, synchronizeOfflineOperation, type OfflineTransportPODPayload } from '../../offline/sync';
+import { DeferredSyncError, requestOfflineSync, synchronizeOfflineOperation, type OfflineTransportPODPayload } from '../../offline/sync';
 import { loadTransportProof, pendingTransportProof } from '../../offline/transport_proof_repository';
 import { loadTripDetails } from '../../offline/trip_repository';
 
@@ -53,7 +54,7 @@ export default function TransportConfirmationScreen() {
       if (!('name' in result)) throw new Error('Unexpected proof synchronization result.');
       router.replace(`${detailPath}&completed=${encodeURIComponent(result.name)}` as never);
     } catch (exception) {
-      if (isConnectivityFailure(exception)) { requestOfflineSync(); router.replace(detailPath as never); }
+      if (isConnectivityFailure(exception) || exception instanceof DeferredSyncError) { requestOfflineSync(); router.replace(detailPath as never); }
       else {
         setQueued(Boolean(await pendingTransportProof(taskName)));
         setError(exception instanceof Error ? exception.message : 'Could not submit proof. Review it in Sync Center.');
@@ -61,8 +62,8 @@ export default function TransportConfirmationScreen() {
       }
     }
   };
-  if (loading) return <StateView loading />;
-  if (queued) return <View style={taskStyles.screen}><View style={taskStyles.content}><ScreenHeader back title="Proof of Delivery" />{error ? <TaskErrorBanner title="Proof needs attention" message={error} /> : null}<StateView empty="This handover is saved on the device. Review its status in Sync Center; do not record it again." /><Pressable style={taskStyles.primary} onPress={() => router.push('/sync-center')}><Text style={taskStyles.primaryText}>Open Sync Center</Text></Pressable></View></View>;
-  if (!proof || error) return <><ScreenHeader back title="Proof of Delivery" /><StateView error={error || 'Proof unavailable.'} onRetry={load} /></>;
+  if (loading) return <SafeScreen style={taskStyles.screen}><StateView loading /></SafeScreen>;
+  if (queued) return <SafeScreen style={taskStyles.screen}><View style={taskStyles.content}><ScreenHeader back title="Proof of Delivery" />{error ? <TaskErrorBanner title="Proof needs attention" message={error} /> : null}<StateView empty="This handover is saved on the device. Review its status in Sync Center; do not record it again." /><Pressable style={taskStyles.primary} onPress={() => router.push('/sync-center')}><Text style={taskStyles.primaryText}>Open Sync Center</Text></Pressable></View></SafeScreen>;
+  if (!proof || error) return <SafeScreen style={taskStyles.screen}><ScreenHeader back title="Proof of Delivery" /><StateView error={error || 'Proof unavailable.'} onRetry={load} /></SafeScreen>;
   return <PODForm initial={transportForm(proof, party)} onSubmit={submit} />;
 }

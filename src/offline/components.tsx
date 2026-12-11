@@ -5,6 +5,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../shared/theme';
 import { useConnectivity } from './connectivity';
 import { getPendingOfflineOperationCount } from './outbox';
+import { getCachedValue, getOfflineScope } from './cache';
+import { getSession, subscribeToSessionChange } from '../auth/session';
+import { subscribeToOfflineWorkspace } from '../auth/offline_workspace';
+import { syncStatus } from './sync_status';
+import { getSyncActivity, subscribeToSyncActivity } from './sync_activity';
 
 export function OfflineBadge() {
   return (
@@ -21,37 +26,60 @@ export function ConnectivityBadge() {
 }
 
 export function SyncStatusPill() {
-  const { isOffline } = useConnectivity();
-  const [pendingCount, setPendingCount] = useState(0);
+  const { isOffline, isResolved } = useConnectivity();
+  const [state, setState] = useState<{ pendingCount: number; downloadComplete: boolean | null; hasSession: boolean | null; readFailed: boolean; isDownloading: boolean; isSyncing: boolean }>({
+    pendingCount: 0, downloadComplete: null, hasSession: null, readFailed: false, isDownloading: false, isSyncing: false,
+  });
 
   useEffect(() => {
     let mounted = true;
+    let version = 0;
     const refresh = async () => {
-      const count = await getPendingOfflineOperationCount();
-      if (mounted) setPendingCount(count);
+      const current = ++version;
+      try {
+        const scope = await getOfflineScope();
+        const [pendingCount, download, session] = await Promise.all([
+          getPendingOfflineOperationCount(),
+          getCachedValue<{ data_complete: boolean }>('trip-package', 'current'),
+          getSession(),
+        ]);
+        if (mounted && current === version && scope === await getOfflineScope()) setState({
+          ...getSyncActivity(scope), pendingCount, downloadComplete: download?.value.data_complete ?? null, hasSession: Boolean(session), readFailed: false,
+        });
+      } catch {
+        if (mounted && current === version) setState((previous) => ({ ...previous, readFailed: true }));
+      }
     };
     void refresh();
     const timer = setInterval(() => void refresh(), 5000);
+    const activityChange = subscribeToSyncActivity(() => { void refresh(); });
+    const sessionChange = subscribeToSessionChange(() => { void refresh(); });
+    const workspaceChange = subscribeToOfflineWorkspace(() => { void refresh(); });
     return () => {
       mounted = false;
       clearInterval(timer);
+      activityChange(); sessionChange(); workspaceChange();
     };
   }, [isOffline]);
 
+  const status = syncStatus({ ...state, isOffline, isResolved });
+  const warning = status.tone === 'warning';
+  const success = status.tone === 'success';
   return (
     <Pressable
-      accessibilityLabel="Open synchronization center"
+      accessibilityLabel={`${status.label}. Open synchronization center for details.`}
       accessibilityRole="button"
+      accessibilityHint={state.isDownloading || state.isSyncing ? 'Keep your internet connection on until synchronization finishes.' : undefined}
       onPress={() => router.push('/sync-center' as never)}
-      style={[styles.pill, isOffline && styles.pillOffline]}
+      style={[styles.pill, warning && styles.pillOffline]}
     >
       <Ionicons
-        color={isOffline ? colors.warning : pendingCount ? colors.muted : colors.success}
-        name={isOffline ? 'cloud-offline-outline' : pendingCount ? 'sync-outline' : 'cloud-done-outline'}
+        color={warning ? colors.warning : success ? colors.success : colors.muted}
+        name={status.icon}
         size={14}
       />
-      <Text style={[styles.pillText, !isOffline && !pendingCount && styles.pillTextSynced, isOffline && styles.pillTextOffline]}>
-        {isOffline ? 'Offline' : pendingCount ? `${pendingCount} pending` : 'Synced'}
+      <Text style={[styles.pillText, success && styles.pillTextSynced, warning && styles.pillTextOffline]}>
+        {status.label}
       </Text>
     </Pressable>
   );

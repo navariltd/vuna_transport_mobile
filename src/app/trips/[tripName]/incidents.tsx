@@ -1,6 +1,6 @@
+import { SafeScreen } from '../../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
-import * as Crypto from 'expo-crypto';
 import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,14 +8,18 @@ import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInp
 import type { ScrollViewInstance } from 'react-native';
 import { ScreenHeader, StateView } from '../../../features/trips/components';
 import { TaskErrorBanner } from '../../../features/requests/components';
-import { getTripIncidents, reportTripIncident, resolveTripIncident } from '../../../features/trips/api';
+import { resolveTripIncident } from '../../../features/trips/api';
 import type { MobileTripIncidents, VehicleIncidentSummary } from '../../../features/trips/types';
 import { colors, radius, spacing } from '../../../shared/theme';
-import { captureDeviceLocation, type DeviceLocation } from '../../../shared/device_location';
+import { getSession } from '../../../auth/session';
+import { useConnectivity } from '../../../offline/connectivity';
+import { loadDriverIncidents, pendingDriverAction, reviewDriverAction, saveDriverAction, type SavedDriverAction } from '../../../offline/driver_request_repository';
+import { DriverActionResult } from '../../../features/requests/driver_action_result';
+import { IncidentPhotoPicker, type IncidentPhoto } from '../../../features/requests/incident_photo';
 
 
 export default function TripIncidentsScreen() {
-  const { tripName } = useLocalSearchParams<{ tripName: string }>();
+  const { tripName, operationId } = useLocalSearchParams<{ tripName: string; operationId?: string }>();
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   const [data, setData] = useState<MobileTripIncidents | null>(null);
   const [loading, setLoading] = useState(true);
@@ -29,24 +33,29 @@ export default function TripIncidentsScreen() {
   const [vehicleImmobilized, setVehicleImmobilized] = useState(false);
   const [cargoAffected, setCargoAffected] = useState(false);
   const [driverAffected, setDriverAffected] = useState(false);
-  const locationEvidence = useRef<DeviceLocation | null>(null);
+  const { isOffline } = useConnectivity();
+  const submitInFlight = useRef(false);
+  const photoBusyRef = useRef(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photo, setPhoto] = useState<IncidentPhoto | null>(null);
+  const [saved, setSaved] = useState<SavedDriverAction | null>(null);
   const contentRef = useRef<ScrollViewInstance>(null);
   const [resolving, setResolving] = useState<VehicleIncidentSummary | null>(null);
   const [resolution, setResolution] = useState('');
-  const requestId = useRef(Crypto.randomUUID());
 
   const load = useCallback(async () => {
     if (!tripName) return;
     try {
       setError('');
-      setData(await getTripIncidents(tripName));
+      setSaved(operationId ? await reviewDriverAction(operationId, 'report_incident', tripName) : await pendingDriverAction('report_incident', tripName));
+      setData(await loadDriverIncidents(tripName));
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load Vehicle Incidents.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [tripName]);
+  }, [tripName, operationId]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -54,25 +63,22 @@ export default function TripIncidentsScreen() {
   }, [error, resolving]);
 
   const submitIncident = async () => {
-    if (!tripName || submitting) return;
+    if (!tripName || operationId || submitInFlight.current || photoBusyRef.current || saved) return;
     if (!incidentType) return setError('Select what happened.');
     if (!description.trim()) return setError('Describe what happened.');
+    submitInFlight.current = true;
     setSubmitting(true);
     setError('');
     try {
-      // An uncertain network response must not move this incident to the retry location.
-      locationEvidence.current ||= await captureDeviceLocation();
-      await reportTripIncident(tripName, {
+      setSaved(await saveDriverAction('report_incident', tripName, {
         cargo_affected: cargoAffected,
         description,
         driver_affected: driverAffected,
         incident_type: incidentType,
-        device_location: locationEvidence.current,
-        request_id: requestId.current,
         severity,
         vehicle_immobilized: vehicleImmobilized,
-      });
-      requestId.current = Crypto.randomUUID();
+      }, photo));
+      setPhoto(null);
       setShowForm(false);
       setIncidentType('');
       setSeverity('Medium');
@@ -80,21 +86,23 @@ export default function TripIncidentsScreen() {
       setVehicleImmobilized(false);
       setCargoAffected(false);
       setDriverAffected(false);
-      locationEvidence.current = null;
-      await load();
+
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not report the Vehicle Incident.');
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };
 
   const submitResolution = async () => {
-    if (!tripName || !resolving || submitting) return;
+    if (!tripName || !resolving || submitInFlight.current) return;
     if (!resolution.trim()) return setError('Describe how the incident was resolved.');
+    submitInFlight.current = true;
     setSubmitting(true);
     setError('');
     try {
+      if (isOffline || !await getSession()) throw new Error('Incident resolution requires an online sign-in. No resolution was saved.');
       await resolveTripIncident(tripName, resolving.name, resolution);
       setResolving(null);
       setResolution('');
@@ -102,14 +110,17 @@ export default function TripIncidentsScreen() {
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not resolve the Vehicle Incident.');
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };
 
-  if (!fontsLoaded || loading) return <View style={styles.screen}><StateView loading /></View>;
-  if (!data) return <View style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><StateView error={error || 'Vehicle Incidents are unavailable.'} onRetry={load} /></View>;
+  if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
+  if (operationId && !saved) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><StateView error={error || 'This saved incident is unavailable. Open Sync Center to review saved work.'} onRetry={load} /></SafeScreen>;
+  if (!data && saved) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><DriverActionResult saved={saved} /></SafeScreen>;
+  if (!data) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><StateView error={error || 'Vehicle Incidents are unavailable.'} onRetry={load} /></SafeScreen>;
 
-  return <View style={styles.screen}>
+  return <SafeScreen style={styles.screen}>
     <StatusBar style="dark" />
     <ScrollView
       contentContainerStyle={styles.content}
@@ -121,34 +132,37 @@ export default function TripIncidentsScreen() {
       {error && !resolving ? <TaskErrorBanner message={error} title="Could not report the incident" /> : null}
       <View style={styles.headingRow}>
         <View style={styles.headingCopy}><Text style={styles.tripName}>{data.trip.name}</Text><Text style={styles.vehicle}>{data.trip.vehicle}</Text></View>
-        <Pressable onPress={() => setShowForm((current) => !current)} style={styles.reportButton}><Ionicons color={colors.surface} name={showForm ? 'close' : 'add'} size={18} /><Text style={styles.reportButtonText}>{showForm ? 'Cancel' : 'Report'}</Text></Pressable>
+        <Pressable disabled={Boolean(saved) || submitting} onPress={() => setShowForm((current) => !current)} style={styles.reportButton}><Ionicons color={colors.surface} name={showForm ? 'close' : 'add'} size={18} /><Text style={styles.reportButtonText}>{showForm ? 'Cancel' : 'Report'}</Text></Pressable>
       </View>
 
-      {showForm ? <View style={styles.formCard}>
+      {saved ? <DriverActionResult saved={saved} /> : null}
+      <Text style={styles.locationText}>Downloaded incident choices and history. Sync this trip online to refresh. Resolving incidents requires an online sign-in.</Text>
+      {showForm && !saved ? <View style={styles.formCard}>
         <Text style={styles.formTitle}>What happened?</Text>
         <Text style={styles.label}>INCIDENT TYPE</Text>
         <View style={styles.chips}>{data.incident_types.map((option) => <Choice key={option} label={option} selected={incidentType === option} onPress={() => setIncidentType(option)} />)}</View>
         <Text style={styles.label}>SEVERITY</Text>
         <View style={styles.chips}>{data.severities.map((option) => <Choice key={option} label={option} selected={severity === option} onPress={() => setSeverity(option)} />)}</View>
         <Text style={styles.label}>DESCRIPTION</Text>
-        <TextInput multiline onChangeText={setDescription} placeholder="Describe the event and immediate action taken" placeholderTextColor={colors.faint} style={styles.textArea} value={description} />
+        <TextInput maxLength={4000} multiline onChangeText={setDescription} placeholder="Describe the event and immediate action taken" placeholderTextColor={colors.faint} style={styles.textArea} value={description} />
         <View style={styles.toggleList}>
           <Toggle label="Vehicle immobilized" onPress={() => setVehicleImmobilized((value) => !value)} selected={vehicleImmobilized} />
           <Toggle label="Cargo affected" onPress={() => setCargoAffected((value) => !value)} selected={cargoAffected} />
           <Toggle label="Driver affected" onPress={() => setDriverAffected((value) => !value)} selected={driverAffected} />
         </View>
         <Text style={styles.locationText}>Current location is recorded automatically when available.</Text>
-        <Pressable disabled={submitting} onPress={() => void submitIncident()} style={[styles.submitButton, submitting && styles.disabled]}><Text style={styles.submitText}>{submitting ? 'Reporting…' : 'Report incident'}</Text></Pressable>
+        <IncidentPhotoPicker photo={photo} disabled={submitting} onChange={setPhoto} onBusyChange={(busy) => { photoBusyRef.current = busy; setPhotoBusy(busy); }} onError={setError} />
+        <Pressable disabled={submitting || photoBusy} onPress={() => void submitIncident()} style={[styles.submitButton, (submitting || photoBusy) && styles.disabled]}><Text style={styles.submitText}>{submitting ? 'Saving…' : 'Save incident'}</Text></Pressable>
       </View> : null}
 
       <Text style={styles.sectionTitle}>Trip incident history</Text>
-      {data.incidents.length ? data.incidents.map((incident) => <IncidentCard incident={incident} key={incident.name} onResolve={() => { setError(''); setResolution(''); setResolving(incident); }} />) : <View style={styles.empty}><Ionicons color={colors.muted} name="shield-checkmark-outline" size={26} /><Text style={styles.emptyTitle}>No incidents reported</Text><Text style={styles.emptyText}>Events reported during this trip will appear here.</Text></View>}
+      {data.incidents.length ? data.incidents.map((incident) => <IncidentCard incident={incident} key={incident.name} onResolve={() => { if (isOffline) { setError('Connect and sign in online to resolve incidents.'); return; } setError(''); setResolution(''); setResolving(incident); }} />) : <View style={styles.empty}><Ionicons color={colors.muted} name="shield-checkmark-outline" size={26} /><Text style={styles.emptyTitle}>No incidents reported</Text><Text style={styles.emptyText}>Events reported during this trip will appear here.</Text></View>}
     </ScrollView>
 
     <Modal animationType="fade" onRequestClose={() => setResolving(null)} transparent visible={Boolean(resolving)}>
       <View style={styles.modalBackdrop}><View style={styles.resolutionSheet}><Text style={styles.resolutionTitle}>Resolve incident</Text><Text style={styles.resolutionName}>{resolving?.name}</Text>{error ? <TaskErrorBanner message={error} title="Could not resolve the incident" /> : null}<TextInput multiline onChangeText={setResolution} placeholder="Explain how the incident was resolved" placeholderTextColor={colors.faint} style={styles.resolutionInput} value={resolution} /><View style={styles.modalActions}><Pressable onPress={() => setResolving(null)} style={styles.cancelButton}><Text style={styles.cancelText}>Cancel</Text></Pressable><Pressable disabled={submitting} onPress={() => void submitResolution()} style={[styles.resolveButton, submitting && styles.disabled]}><Text style={styles.resolveText}>{submitting ? 'Resolving…' : 'Resolve and submit'}</Text></Pressable></View></View></View>
     </Modal>
-  </View>;
+  </SafeScreen>;
 }
 
 function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
@@ -165,7 +179,7 @@ function IncidentCard({ incident, onResolve }: { incident: VehicleIncidentSummar
 }
 
 const styles = StyleSheet.create({
-  screen: { backgroundColor: colors.background, flex: 1 }, content: { padding: spacing.xl, paddingBottom: 48, paddingTop: 58 },
+  screen: { backgroundColor: colors.background, flex: 1 }, content: { padding: spacing.xl, paddingBottom: 48, paddingTop: 16 },
   headingRow: { alignItems: 'center', flexDirection: 'row', marginTop: spacing.xl }, headingCopy: { flex: 1 }, tripName: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 21 }, vehicle: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 13, marginTop: 5 },
   reportButton: { alignItems: 'center', backgroundColor: colors.ink, borderRadius: 99, flexDirection: 'row', gap: 5, minHeight: 40, paddingHorizontal: 14 }, reportButtonText: { color: colors.surface, fontFamily: 'Inter_600SemiBold', fontSize: 13 },
   formCard: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, marginTop: spacing.xl, padding: spacing.md }, formTitle: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 18 }, label: { color: colors.muted, fontFamily: 'Inter_600SemiBold', fontSize: 10, letterSpacing: 0.8, marginTop: 16 }, chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 9 }, chip: { backgroundColor: colors.background, borderColor: colors.border, borderRadius: 99, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 8 }, chipSelected: { backgroundColor: colors.ink, borderColor: colors.ink }, chipText: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 11 }, chipTextSelected: { color: colors.surface },

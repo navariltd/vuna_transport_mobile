@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
@@ -78,8 +79,8 @@ export function PODForm({ initial, initialSignature, initialPhoto, queuedStatus,
     catch (exception) { setError(exception instanceof Error ? exception.message : 'Could not submit this proof.'); }
     finally { locked.current = false; setBusy(false); }
   };
-  if (!fontsLoaded) return <View style={styles.screen}><ActivityIndicator /></View>;
-  return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+  if (!fontsLoaded) return <SafeScreen style={styles.screen}><ActivityIndicator /></SafeScreen>;
+  return <SafeScreen style={styles.screen}><KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     <StatusBar style="dark" />
     <Modal visible={busy} transparent animationType="fade" onRequestClose={() => undefined} statusBarTranslucent><View style={styles.overlay}><View style={styles.modal}><ActivityIndicator size="large" color={colors.ink} /><Text style={styles.party}>Submitting proof…</Text><Text style={styles.muted}>Please keep the app open.</Text></View></View></Modal>
     <ScrollView ref={scroll} automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
@@ -144,11 +145,11 @@ export function PODForm({ initial, initialSignature, initialPhoto, queuedStatus,
       <Section title="Remarks"><TextInput multiline value={draft.remarks} onChangeText={(remarks) => { setDraft({ ...draft, remarks }); setErrors((current) => ({ ...current, remarks: '' })); }} placeholder="Add notes or observations" placeholderTextColor={colors.faint} style={[styles.textArea, errors.remarks && styles.invalid]} /><FieldError message={errors.remarks} /></Section>
       <Pressable disabled={busy || processingPhoto} onPress={() => void submit()} style={styles.submit}><Text style={styles.submitText}>{pickup ? 'Confirm pickup' : 'Confirm delivery'}</Text><Ionicons name="checkmark" size={21} color={colors.surface} /></Pressable>
     </ScrollView>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingView></SafeScreen>;
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background }, content: { padding: spacing.xl, paddingTop: 58, paddingBottom: 48 },
+  screen: { flex: 1, backgroundColor: colors.background }, content: { padding: spacing.xl, paddingTop: 16, paddingBottom: 48 },
   party: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 24, marginTop: spacing.xl },
   label: { color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 13 }, muted: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 6, lineHeight: 18 },
   eyebrow: { color: colors.muted, fontFamily: 'Inter_600SemiBold', fontSize: 10, letterSpacing: 0.8, marginTop: 8 },

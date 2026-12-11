@@ -2,6 +2,9 @@ import { Camera, type CameraRef, LocationManager, Map, Marker, UserLocation } fr
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeScreen } from '../../shared/safe_screen';
+import { ConnectivityBadge } from '../../offline/components';
 import { colors, radius } from '../../shared/theme';
 import type { DeliveryStop } from './types';
 import { coordinateBounds, stopCoordinate, stopLabel, type Coordinate, type TripMapProps } from './map_model';
@@ -112,6 +115,9 @@ export function OpenStreetTripMap({ stops, activeStop, height = 250, fullscreen 
             );
           })}
         </Map>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 10, top: 10 }}>
+          <ConnectivityBadge />
+        </View>
 
         {!mappedStops.length ? (
           <View pointerEvents="none" style={styles.notice}>
@@ -157,12 +163,16 @@ export function OpenStreetTripMap({ stops, activeStop, height = 250, fullscreen 
           statusBarTranslucent
           visible={fullscreenVisible}
         >
+          <SafeAreaProvider>
+          <SafeScreen style={styles.fullscreenContainer}>
           <OpenStreetTripMap
             activeStop={activeStop}
             fullscreen
             onClose={() => setFullscreenVisible(false)}
             stops={stops}
           />
+          </SafeScreen>
+          </SafeAreaProvider>
         </Modal>
       ) : null}
     </>
@@ -181,7 +191,7 @@ export const mapStyles = StyleSheet.create({
   markerText: { color: colors.surface, fontFamily: 'Inter_700Bold', fontSize: 13 },
   activeMarkerText: { color: colors.ink },
   controls: { gap: 8, position: 'absolute', right: 10, top: 10 },
-  fullscreenControls: { top: 44 },
+  fullscreenControls: { top: 10 },
   controlButton: { alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 20, borderWidth: 1, elevation: 2, height: 40, justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.12, shadowRadius: 3, width: 40 },
   zoomControls: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 20, borderWidth: 1, elevation: 2, overflow: 'hidden', shadowColor: '#000000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.12, shadowRadius: 3 },
   zoomButton: { alignItems: 'center', height: 40, justifyContent: 'center', width: 40 },

@@ -1,5 +1,6 @@
 import * as Application from 'expo-application';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../../shared/theme';
 import { useAppUpdate } from './AppUpdateProvider';
 
@@ -20,15 +21,23 @@ export function AppUpdatePrompt() {
   const { release, showPrompt, error, install, dismiss } = useAppUpdate();
   if (!release) return null;
   return <Modal transparent animationType="slide" visible={showPrompt} onRequestClose={dismiss}>
-    <View style={styles.backdrop}><View style={styles.sheet}>
+    <SafeAreaProvider>
+    <View style={styles.backdrop}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.modalBounds}>
+    <SafeAreaView edges={['bottom']} style={styles.sheet}>
+    <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent}>
       <Text style={styles.title}>Update ready</Text>
       <Text style={styles.body}>{Application.applicationName || 'Vuna Transport'} {release.versionName} is ready to install.</Text>
-      {release.releaseNotes ? <ScrollView style={styles.notes}><Text style={styles.body}>{release.releaseNotes}</Text></ScrollView> : null}
+      {release.releaseNotes ? <Text style={styles.body}>{release.releaseNotes}</Text> : null}
       <Text style={styles.body}>Finish and sync your work before updating. Your saved account and app data will be kept.</Text>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       <Pressable accessibilityRole="button" onPress={() => { void install(); }} style={styles.button}><Text style={styles.buttonText}>Install update</Text></Pressable>
       <Pressable accessibilityRole="button" onPress={dismiss} style={styles.later}><Text style={styles.heading}>Later</Text></Pressable>
-    </View></View>
+    </ScrollView>
+    </SafeAreaView>
+    </SafeAreaView>
+    </View>
+    </SafeAreaProvider>
   </Modal>;
 }
 
@@ -43,8 +52,10 @@ const styles = StyleSheet.create({
   buttonText: { color: colors.surface, fontSize: 15, fontWeight: '600' },
   disabled: { opacity: 0.55 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.surface, padding: 28, paddingBottom: 40, gap: 16, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  modalBounds: { flex: 1, justifyContent: 'flex-end' },
+  sheet: { backgroundColor: colors.surface, maxHeight: '100%', flexShrink: 1, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetContent: { padding: 28, gap: 16 },
   title: { color: colors.ink, fontSize: 24, fontWeight: '700' },
-  notes: { maxHeight: 150 },
   later: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

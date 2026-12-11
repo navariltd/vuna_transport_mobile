@@ -4,6 +4,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Component, lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ConnectivityBadge } from '../../offline/components';
 import { StatusBar } from 'expo-status-bar';
 import { getSession, subscribeToSessionChange, type MobileSession } from '../../auth/session';
 import { loadTripDetails } from '../../offline/trip_repository';
@@ -69,6 +70,7 @@ export default function NavigationScreen() {
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to stop or trip" onPress={back} style={styles.iconButton}><Ionicons name="chevron-back" size={24} color={colors.ink} /></Pressable>
       <Text numberOfLines={1} style={styles.title}>{stop ? stopLabel(stop) : 'Map'}</Text>
+      <ConnectivityBadge />
       {stop ? <Pressable accessibilityRole="button" accessibilityLabel="Open directions in external maps app" onPress={() => void external()} style={styles.iconButton}><Ionicons name="open-outline" size={20} color={colors.ink} /></Pressable> : null}
     </View>
     {error ? <Text accessibilityRole="alert" style={styles.notice}>{error}</Text> : null}

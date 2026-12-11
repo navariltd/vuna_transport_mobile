@@ -4,6 +4,9 @@ import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeScreen } from '../shared/safe_screen';
+import { ConnectivityBadge } from '../offline/components';
 import { getSession, getPendingSession } from '../auth/session';
 import { getOnboardingRecord, saveOnboardingRecord } from '../storage/onboarding';
 
@@ -76,10 +79,11 @@ export default function OnboardingScreen() {
   };
 
   return (
+    <SafeScreen style={styles.screen}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.screen}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.brandRow}><Image source={require('../../assets/icon.png')} style={styles.logo} /><Text style={styles.brand}>VUNA TRANSPORT</Text></View>
+        <View style={styles.brandRow}><Image source={require('../../assets/icon.png')} style={styles.logo} /><Text style={styles.brand}>VUNA TRANSPORT</Text><ConnectivityBadge /></View>
         <View style={styles.intro}>
           <Text style={styles.title}>Connect to Vuna Transport</Text>
           <Text style={styles.subtitle}>Enter the secure site address provided by your administrator.</Text>
@@ -92,14 +96,26 @@ export default function OnboardingScreen() {
           <Pressable disabled={saving} onPress={continueSetup} style={[styles.continueButton, saving && styles.disabled]}>{saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.continueText}>Continue</Text>}</Pressable>
         </View>
       </ScrollView>
-      <Modal animationType="slide" onRequestClose={() => setScannerVisible(false)} visible={scannerVisible}><View style={styles.scanner}><CameraView barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onBarcodeScanned} style={StyleSheet.absoluteFill} /><Pressable onPress={() => setScannerVisible(false)} style={styles.close}><Text style={styles.closeText}>Close</Text></Pressable><View style={styles.frame} /><Text style={styles.hint}>Place the setup QR code inside the frame.</Text></View></Modal>
+      <Modal animationType="slide" onRequestClose={() => setScannerVisible(false)} visible={scannerVisible}>
+        <SafeAreaProvider>
+          <SafeScreen style={styles.scanner}>
+            <CameraView barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onBarcodeScanned} style={StyleSheet.absoluteFill} />
+            <ScrollView contentContainerStyle={styles.scannerContent}>
+              <View style={styles.frame} />
+              <Text style={styles.hint}>Place the setup QR code inside the frame.</Text>
+            </ScrollView>
+            <Pressable accessibilityRole="button" onPress={() => setScannerVisible(false)} style={styles.close}><Text style={styles.closeText}>Close</Text></Pressable>
+          </SafeScreen>
+        </SafeAreaProvider>
+      </Modal>
     </KeyboardAvoidingView>
+    </SafeScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { backgroundColor: paper, flex: 1 }, loader: { backgroundColor: paper, flex: 1 }, content: { flexGrow: 1, padding: 28, paddingTop: 64 },
+  screen: { backgroundColor: paper, flex: 1 }, loader: { backgroundColor: paper, flex: 1 }, content: { flexGrow: 1, padding: 28 },
   brandRow: { alignItems: 'center', flexDirection: 'row', gap: 10 }, logo: { borderRadius: 8, height: 34, width: 34 }, brand: { color: ink, fontFamily: 'Inter_700Bold', fontSize: 13, letterSpacing: 1.5 },
   intro: { marginTop: 72 }, title: { color: ink, fontFamily: 'Inter_700Bold', fontSize: 28, lineHeight: 35 }, subtitle: { color: muted, fontFamily: 'Inter_400Regular', fontSize: 15, lineHeight: 22, marginTop: 10 }, card: { backgroundColor: '#FFFFFF', borderColor: '#D9D9D4', borderRadius: 16, borderWidth: 1, marginTop: 36, padding: 20 }, label: { color: muted, fontFamily: 'Inter_600SemiBold', fontSize: 11, letterSpacing: 1.1 }, input: { borderBottomColor: ink, borderBottomWidth: 1, color: ink, fontFamily: 'Inter_500Medium', fontSize: 16, paddingBottom: 13, paddingTop: 15 }, scanButton: { alignItems: 'center', borderBottomColor: '#D9D9D4', borderBottomWidth: 1, flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 18 }, scanText: { color: ink, fontFamily: 'Inter_600SemiBold', fontSize: 14 }, arrow: { color: muted, fontFamily: 'Inter_700Bold', fontSize: 20 }, error: { color: '#A32929', fontFamily: 'Inter_500Medium', fontSize: 13, marginTop: 14 }, continueButton: { alignItems: 'center', backgroundColor: ink, borderRadius: 9, justifyContent: 'center', marginTop: 22, minHeight: 52 }, continueText: { color: '#FFFFFF', fontFamily: 'Inter_600SemiBold', fontSize: 15 }, disabled: { opacity: 0.6 },
-  scanner: { alignItems: 'center', backgroundColor: '#000000', flex: 1, justifyContent: 'center' }, close: { position: 'absolute', right: 24, top: 64 }, closeText: { color: '#FFFFFF', fontFamily: 'Inter_600SemiBold', fontSize: 15 }, frame: { borderColor: '#FFFFFF', borderRadius: 20, borderWidth: 2, height: 260, width: 260 }, hint: { color: '#FFFFFF', fontFamily: 'Inter_500Medium', fontSize: 14, marginTop: 28 },
+  scanner: { backgroundColor: '#000000', flex: 1 }, scannerContent: { alignItems: 'center', flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24, paddingTop: 72, paddingBottom: 24 }, close: { position: 'absolute', right: 16, top: 8, minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center' }, closeText: { color: '#FFFFFF', fontFamily: 'Inter_600SemiBold', fontSize: 15 }, frame: { borderColor: '#FFFFFF', borderRadius: 20, borderWidth: 2, aspectRatio: 1, width: '100%', maxWidth: 260 }, hint: { color: '#FFFFFF', fontFamily: 'Inter_500Medium', fontSize: 14, marginTop: 28, textAlign: 'center' },
 });
