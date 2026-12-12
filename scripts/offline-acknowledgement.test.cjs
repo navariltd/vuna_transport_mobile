@@ -198,3 +198,32 @@ test('mismatched trip and absent captured receipt fail without changing cached s
   assert.equal(f.receipt().status, 'Syncing');
   assert.equal(f.get('trip-revision', 'TRIP'), undefined);
 });
+
+test('customer and task proof archives survive completed receipt cleanup under their captured owner', async (t) => {
+  const f = fixture(t);
+  for (const operationType of ['submit_pod', 'submit_transport_pod']) {
+    const id = operationType + '-ARCHIVE';
+    const operation = { ...f.operation, operationId: id, operationType, status: 'Syncing',
+      createdAt: '2026-12-12T08:00:00Z', updatedAt: '2026-12-12T08:00:00Z',
+      payload: { tripName: 'TRIP', stopName: 'STOP', taskName: 'TASK',
+        signatureSvg: '<svg>saved-signature</svg>',
+        evidencePhotos: [{ id: 'PHOTO', uri: 'document:photo', filename: 'proof.jpg', source: 'Camera' }],
+        proof: { received_by: 'Receiver', items: [{ source_row: 'SOURCE', delivered_qty: 2 }] } } };
+    f.enqueue(operation);
+    const response = { name: 'SERVER-' + operationType, proof_of_delivery: 'SERVER-' + operationType };
+    await f.acknowledgeOperation(operation, response);
+    f.native.exec("DELETE FROM offline_outbox WHERE status='Completed'");
+    assert.equal(f.native.prepare('SELECT operation_id FROM offline_outbox WHERE operation_id=?').get(id), undefined);
+    const archived = f.get('proof-history-local', id);
+    assert.equal(archived.scope, owner);
+    assert.equal(archived.operationId, id);
+    assert.equal(archived.operationType, operationType);
+    assert.equal(archived.status, 'Completed');
+    assert.equal(archived.lastError, null);
+    assert.deepEqual(archived.payload.server_result, response);
+    assert.equal(archived.payload.signatureSvg, operation.payload.signatureSvg);
+    assert.equal(archived.payload.evidencePhotos[0].uri, 'document:photo');
+    assert.equal(archived.payload.proof.items[0].source_row, 'SOURCE');
+    assert.equal(f.get('proof-history-local', id, 'other|driver'), undefined);
+  }
+});

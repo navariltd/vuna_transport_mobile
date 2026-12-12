@@ -26,6 +26,7 @@ export default function RootLayout() {
             <Stack.Screen name="login" />
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="sync-center" />
+            <Stack.Screen name="proofs/[proofId]" />
             <Stack.Screen name="map/[mapId]" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/navigation/[stopName]" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/index" />

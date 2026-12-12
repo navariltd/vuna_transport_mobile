@@ -111,6 +111,8 @@ function engine(t) {
     return result;
   };
   const sync = load('src/offline/sync.tsx', {
+    './evidence': { removeEvidencePhotos: () => {} },
+    './evidence_upload': {},
     react: {}, './connectivity': {}, './files': {},
     '../auth/offline_workspace': {},
     '../auth/session': { getSession: async () => ({ user: 'driver' }), isConnectivityFailure: (error) => Boolean(error.network), MobileAccessError: class extends Error {} },

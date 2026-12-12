@@ -452,6 +452,8 @@ test('an authentication interruption pauses synchronization under its original o
     '../features/trips/api': { prepareProofOfDelivery: async () => { throw error; } },
     '../features/requests/api': {},
     './acknowledgement': {},
+    './evidence': {},
+    './evidence_upload': {},
     './sync_activity': { beginSyncActivity: () => () => {} },
     '../auth/offline_workspace': {},
     './connectivity': {}, './files': {}, './trip_repository': {},

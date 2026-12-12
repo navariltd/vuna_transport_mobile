@@ -1,6 +1,7 @@
 import { callMobileMethod } from '../../auth/session';
 import { getOnboardingRecord } from '../../storage/onboarding';
 import type { DeliveryNoteDetails, DeliveryTrip, MobileTripIncidents, ProofOfDeliveryDraft } from './types';
+import type { EvidenceSource, ServerEvidence } from '../evidence/types';
 
 async function deviceArgs() {
   const record = await getOnboardingRecord();
@@ -35,7 +36,7 @@ export type TransferProofItem = {
   depot_received_rejected_qty?: number; depot_received_rejected_serial_no?: string;
   rejected_goods_handling?: string;
 };
-export type TransferProof = { name?: string; docstatus: number; task: string; task_type: string; capture_identity?: boolean; return_request?: string; return_context?: string; reference_doctype?: string; reference_name?: string; received_by?: string; receiver_phone?: string; signature?: string; delivery_photo?: string; rejection_reasons?: string[]; delivery_datetime?: string; remarks?: string; outcome?: string; status?: string; items: TransferProofItem[] };
+export type TransferProof = { evidence?: ServerEvidence[]; name?: string; docstatus: number; task: string; task_type: string; capture_identity?: boolean; return_request?: string; return_context?: string; reference_doctype?: string; reference_name?: string; received_by?: string; receiver_phone?: string; signature?: string; delivery_photo?: string; rejection_reasons?: string[]; delivery_datetime?: string; remarks?: string; outcome?: string; status?: string; items: TransferProofItem[] };
 export async function prepareTransferProof(taskName: string, saveDraft = false, ownerScope?: string): Promise<TransferProof> {
   return callMobileMethod('vuna_transport.api.prepare_mobile_transport_proof',
     { ...(await deviceArgs()), task_name: taskName, save_draft: saveDraft }, 'Could not load Proof of Delivery.', undefined, ownerScope);
@@ -102,7 +103,7 @@ export async function reportTripIncident(
     'vuna_transport.api.report_mobile_incident',
     { ...(await deviceArgs()), trip_name: tripName, payload },
     'Could not report the Vehicle Incident.',
-    undefined, ownerScope,
+    120000, ownerScope,
   );
 }
 
@@ -170,12 +171,13 @@ export async function uploadPODAttachment(
   tripName: string,
   stopName: string,
   podName: string,
-  attachmentType: 'signature' | 'delivery_photo',
+  attachmentType: 'signature' | 'delivery_photo' | 'evidence',
   content: string,
   filename: string,
   contentEncoding: 'base64' | 'text' = 'base64',
   ownerScope?: string,
-): Promise<{ file_url: string; fieldname: string }> {
+  evidence?: { id: string; source: EvidenceSource; caption?: string },
+): Promise<{ file_url: string; fieldname: string; evidence?: ServerEvidence }> {
   return callMobileMethod(
     'vuna_transport.api.upload_mobile_pod_file',
     {
@@ -187,6 +189,7 @@ export async function uploadPODAttachment(
       content,
       filename,
       content_encoding: contentEncoding,
+      ...(evidence ? { evidence_id: evidence.id, evidence_source: evidence.source, evidence_caption: evidence.caption || '' } : {}),
     },
     'Could not upload the Proof of Delivery attachment.',
     120000,

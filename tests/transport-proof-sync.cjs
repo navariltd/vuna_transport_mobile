@@ -5,13 +5,16 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function fixture({ disconnected = false, refreshFails = false, evidence = false, alreadySubmitted = false, uploadFails = false, customer = false, ownerChanges = false, locksDuringRequest = false } = {}) {
+function fixture({ disconnected = false, refreshFails = false, evidence = false, alreadySubmitted = false, uploadFails = false, customer = false, ownerChanges = false, locksDuringRequest = false, photos = false, failPhotoAt = 0 } = {}) {
   const payload = { tripName: 'TRIP-1', stopName: 'STOP-1', taskName: 'TASK-1', proof: {
     request_id: 'stable-request-id', received_by: 'Depot clerk', items: [
       { source_row: 'RRI-1', batch_no: 'B1', delivered_qty: 2, serial_no: 'S1\nS2' },
     ],
   } };
   if (evidence) Object.assign(payload, { signatureSvg: '<svg/>', photoUri: 'file:///evidence.jpg', photoFilename: 'evidence.jpg' });
+  if (photos) payload.evidencePhotos = [1, 2].map((n) => ({
+    id: `photo-${n}-stable-id`, uri: `file:///photo-${n}.jpg`, filename: `photo-${n}.jpg`, source: n === 1 ? 'Camera' : 'Gallery',
+  }));
   if (customer) {
     payload.pod = { name: 'LOCAL-POD', goods_location: 'Left With Customer', items: [
       { name: 'LOCAL-ROW', delivery_note_item: 'DNI', delivered_qty: 6, rejected_qty: 4 },
@@ -36,7 +39,7 @@ function fixture({ disconnected = false, refreshFails = false, evidence = false,
     './sync_activity': { beginSyncActivity: () => () => {} },
     './database': { getOfflineDatabase: async () => ({ runAsync: async () => {} }) },
     '../features/trips/api': {
-      prepareProofOfDelivery: async () => ({ name: 'SERVER-POD', goods_location: '', items: [
+      prepareProofOfDelivery: async () => ({ name: 'SERVER-POD', docstatus: alreadySubmitted ? 1 : 0, goods_location: '', items: [
         { name: 'SERVER-ROW', delivery_note_item: 'DNI', delivered_qty: 10, rejected_qty: 0 },
       ] }),
       submitProofOfDelivery: async (_trip, _stop, pod) => {
@@ -58,7 +61,11 @@ function fixture({ disconnected = false, refreshFails = false, evidence = false,
       uploadPODAttachment: async (...args) => {
         uploads.push(args);
         if (uploadFails) throw Object.assign(new Error('Upload disconnected'), { network: true });
-        return { file_url: '/private/files/proof', fieldname: args[3] };
+        if (failPhotoAt && uploads.filter((entry) => entry[3] === 'evidence').length === failPhotoAt) {
+          failPhotoAt = 0;
+          throw Object.assign(new Error('Photo upload interrupted'), { network: true });
+        }
+        return { file_url: '/private/files/' + (args[8]?.id || 'proof'), fieldname: args[3] };
       },
     },
     './cache': {
@@ -74,6 +81,18 @@ function fixture({ disconnected = false, refreshFails = false, evidence = false,
     './trip_repository': { cacheSynchronizedTrip: async () => {} },
     './connectivity': {}, './files': { readPODPhotoBase64: async () => 'photo-base64', removePODPhoto: (uri) => { if (uri) removed.push(uri); } }, react: {},
   };
+  const evaluate = (file, deps) => {
+    const exports = {};
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/', file), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText, { exports, require: (name) => deps[name] });
+    return exports;
+  };
+  framework['./evidence'] = { removeEvidencePhotos: (values) => values.forEach((photo) => removed.push(photo.uri)) };
+  framework['./evidence_upload'] = evaluate('offline/evidence_upload.ts', {
+    '../features/trips/api': framework['../features/trips/api'], '../features/evidence/types': { MAX_EVIDENCE_PHOTOS: 10 },
+    './cache': framework['./cache'], './files': framework['./files'],
+  });
   const source = fs.readFileSync(path.join(__dirname, '../src/offline/sync.tsx'), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const exports = {};
@@ -81,7 +100,7 @@ function fixture({ disconnected = false, refreshFails = false, evidence = false,
     assert.ok(framework[name], `Unexpected dependency ${name}`);
     return framework[name];
   } });
-  return { operation, calls, cache, uploads, removed, preparations, updates, synchronize: () => exports.synchronizeOfflineOperation('OP-1') };
+  return { operation, calls, cache, uploads, removed, preparations, updates, restoreConnection: () => { disconnected = false; }, synchronize: () => exports.synchronizeOfflineOperation('OP-1') };
 }
 
 test('another account cannot submit or mutate a saved operation', async () => {
@@ -191,4 +210,44 @@ test('foreground submit and background sync share one in-flight evidence operati
   await Promise.all([context.synchronize(), context.synchronize()]);
   assert.equal(context.uploads.length, 2);
   assert.equal(context.calls.length, 1);
+});
+
+for (const customer of [true, false]) {
+  test(`multiple ${customer ? 'delivery' : 'pickup'} photos retain stable IDs and resume after interruption`, async () => {
+    const context = fixture({ customer, photos: true, failPhotoAt: 2 });
+    await assert.rejects(context.synchronize(), /interrupted/);
+    assert.equal(context.calls.length, 0);
+    assert.equal(context.removed.length, 0);
+    assert.equal(context.operation.payload.uploadedEvidence.length, 1);
+    await context.synchronize();
+    const uploaded = context.uploads.filter((entry) => entry[3] === 'evidence');
+    assert.equal(uploaded.length, 3, 'only the unfinished photo is retried');
+    assert.equal(uploaded[0][8].id, 'photo-1-stable-id');
+    assert.equal(uploaded[1][8].id, uploaded[2][8].id);
+    assert.equal(uploaded[2][8].source, 'Gallery');
+    const sent = context.calls[0].pod || context.calls[0].proof;
+    assert.equal(sent.evidence.length, 2);
+    assert.equal(context.removed.length, 2);
+    assert.equal(context.operation.status, 'Completed');
+  });
+
+  test(`already submitted ${customer ? 'delivery' : 'pickup'} never reuploads multiple photos`, async () => {
+    const context = fixture({ customer, evidence: true, photos: true, alreadySubmitted: true });
+    await context.synchronize();
+    assert.equal(context.uploads.length, 0);
+    assert.equal(context.operation.status, 'Completed');
+  });
+}
+
+test('lost customer submission response retries the exact finalized body without uploading evidence again', async () => {
+  const context = fixture({ customer: true, photos: true, disconnected: true });
+  await assert.rejects(context.synchronize(), /Offline/);
+  assert.equal(context.removed.length, 0);
+  assert.ok(context.operation.payload.submissionPayload);
+  assert.equal(context.uploads.length, 2);
+  context.restoreConnection();
+  await context.synchronize();
+  assert.deepEqual(context.calls[1].pod, context.calls[0].pod);
+  assert.equal(context.uploads.length, 2);
+  assert.equal(context.operation.status, 'Completed');
 });

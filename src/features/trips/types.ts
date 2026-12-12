@@ -98,6 +98,7 @@ export type DeliveryTrip = {
 };
 
 export type VehicleIncidentSummary = {
+  evidence?: import('../evidence/types').ServerEvidence[];
   name: string;
   incident_type: string;
   incident_datetime: string;
@@ -191,6 +192,7 @@ export type ProofOfDeliveryDraft = {
   notes?: string;
   signature?: string;
   delivery_photo?: string;
+  evidence?: import('../evidence/types').ServerEvidence[];
   rejection_reasons: string[];
   items: PODItem[];
 };

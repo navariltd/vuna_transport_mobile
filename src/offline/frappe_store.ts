@@ -88,6 +88,7 @@ export function frappeSnapshots(namespace: string, value: unknown): Snapshot[] {
   const proof = (value: RecordValue) => {
     const entry = add(snapshot('Proof of Delivery', value, ['status', 'proof_type', 'transport_trip_task', 'return_request', 'goods_location', 'delivery_trip', 'delivery_stop', 'delivery_note', 'customer', 'delivery_address', 'delivery_datetime', 'received_by', 'receiver_phone', 'remarks', 'notes', 'signature', 'delivery_photo']));
     if (entry && Array.isArray(value.items)) entry.children = [{ doctype: 'Proof of Delivery Item', field: 'items', rows: rows(value.items) }];
+    if (entry && Array.isArray(value.evidence)) (entry.children ||= []).push({ doctype: 'Transport Evidence', field: 'evidence', rows: rows(value.evidence) });
   };
   const note = (value: RecordValue) => {
     const entry = add(snapshot('Delivery Note', value, ['customer', 'customer_name', 'posting_date', 'posting_time', 'status', 'currency', 'grand_total']));

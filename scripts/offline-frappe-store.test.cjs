@@ -97,6 +97,22 @@ test('local proof rows preserve source IDs without pretending to have server chi
   assert.equal(f.native.prepare('SELECT is_local FROM offline_document_sync WHERE doctype=?').get('Proof of Delivery Item').is_local, 1);
 });
 
+test('evidence child rows retain Frappe field names and remain scoped to the owning proof', async (t) => {
+  const f = fixture(t);
+  await f.cache.setCachedValue('proof-of-delivery', 'TRIP:STOP', {
+    name: 'POD', delivery_trip: 'TRIP', delivery_stop: 'STOP', docstatus: 0, items: [],
+    evidence: [{ name: 'EVIDENCE-ROW', evidence_id: 'PHOTO-ID', image: '/private/files/image.jpg', source: 'Gallery', caption: 'Packages' }],
+  });
+  const proof = await store.loadStoredCustomerProof(f.db, f.scope, 'TRIP', 'STOP');
+  assert.equal(proof.evidence[0].evidence_id, 'PHOTO-ID');
+  assert.equal(proof.evidence[0].image, '/private/files/image.jpg');
+  const row = f.native.prepare('SELECT parent,parenttype,parentfield FROM frappe_documents WHERE scope=? AND doctype=?').get(f.scope, 'Transport Evidence');
+  assert.equal(row.parent, 'POD');
+  assert.equal(row.parenttype, 'Proof of Delivery');
+  assert.equal(row.parentfield, 'evidence');
+  assert.equal(await store.loadStoredCustomerProof(f.db, 'other|driver', 'TRIP', 'STOP'), null);
+});
+
 test('refreshing child rows removes stale children and clearing cache never deletes the outbox', async (t) => {
   const f = fixture(t);
   await f.cache.setCachedValue('delivery-trip', 'TRIP', { trip });

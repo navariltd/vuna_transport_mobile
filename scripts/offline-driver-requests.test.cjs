@@ -56,13 +56,18 @@ function fixture() {
     } },
   };
   const exports = {};
+  const evidenceExports = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/offline/evidence.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: evidenceExports, require: (name) => name === './files' ? deps['./files'] : { MAX_EVIDENCE_PHOTOS: 10 } });
+  deps['./evidence'] = evidenceExports;
   const file = path.join(__dirname, '../src/offline/driver_request_repository.ts');
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, require(name) { assert.ok(name in deps, 'Unexpected dependency: ' + name); return deps[name]; },
   });
   const download = async (trip, scope) => {
-    try { await exports.downloadDriverActionOptions(trip, scope); }
-    catch (error) { if (!(error instanceof exports.IncompleteDriverActionOptionsError)) throw error; state.warningMessage = error.message; }
+    state.notes = await exports.downloadDriverActionOptions(trip, scope);
+    state.warningMessage = state.notes.join(' ');
   };
   return { state, setup, repo: exports, download };
 }
@@ -76,6 +81,10 @@ test('authorized package download supplies scoped incident and material options;
   const result = await f.repo.loadDriverMaterialOptions('TRIP');
   assert.equal(result.items.length, client ? 1 : 2);
   if (client) assert.equal(result.incomplete, true);
+  else {
+    assert.equal(result.incomplete, false);
+    assert.equal(f.state.notes.length, 0, 'the standard complete catalogue must not report limited choices');
+  }
   const count = f.state.downloads.length;
   await f.repo.loadDriverMaterialOptions('TRIP');
   assert.equal(f.state.downloads.length, count);
@@ -120,7 +129,7 @@ test('an explicitly partial authorized material snapshot remains usable without 
   const options = await f.repo.loadDriverMaterialOptions('TRIP');
   assert.ok(options.items.length > 0);
   assert.equal(options.incomplete, true);
-  assert.match(f.state.warningMessage, /incomplete|subset/);
+  assert.match(f.state.warningMessage, /downloaded authorized/);
   const saved = await f.repo.saveDriverAction('create_material_request', 'TRIP', material);
   assert.equal(saved.status, 'Pending');
   assert.equal(f.state.count, 1);
@@ -174,6 +183,34 @@ test('owner change during GPS capture prevents enqueue', async () => {
   await assert.rejects(f.repo.saveDriverAction('report_incident', 'TRIP', incident), /account changed/);
   assert.equal(f.state.count, 0);
 });
+
+test('multiple incident photos preserve IDs, source and captions through offline queue and review', async () => {
+  const f = await downloaded();
+  const photos = [1, 2].map((n) => ({ id: `evidence-${n}`, uri: `cache://${n}`, filename: `evidence-${n}.jpg`, source: n === 1 ? 'Camera' : 'Gallery', caption: `View ${n}` }));
+  const saved = await f.repo.saveDriverAction('report_incident', 'TRIP', incident, photos);
+  const queued = f.state.operations.get(saved.operationId).payload;
+  assert.equal(queued.evidencePhotos.length, 2);
+  assert.equal(queued.evidencePhotos[1].source, 'Gallery');
+  assert.equal(queued.evidencePhotos[1].caption, 'View 2');
+  assert.equal(queued.evidencePhotos[1].id, photos[1].id);
+  assert.equal(f.state.events.filter((event) => Array.isArray(event) && event[0] === 'persist').length, 2);
+  assert.equal(f.state.events.some((event) => Array.isArray(event) && event[0] === 'remove'), false);
+  const again = await f.repo.saveDriverAction('report_incident', 'TRIP', incident, []);
+  assert.equal(saved.operationId, again.operationId);
+  assert.equal(f.state.count, 1);
+});
+
+test('incident photo limits reject oversized sets and duplicate IDs before copying or enqueuing', async () => {
+  for (const duplicate of [true, false]) {
+    const f = await downloaded();
+    const photos = Array.from({ length: duplicate ? 2 : 11 }, (_, n) => ({
+      id: duplicate ? 'same-id' : `photo-${n}`, uri: 'cache://photo', filename: 'image.jpg', source: 'Gallery',
+    }));
+    await assert.rejects(f.repo.saveDriverAction('report_incident', 'TRIP', incident, photos));
+    assert.equal(f.state.count, 0);
+    assert.equal(f.state.events.some((event) => Array.isArray(event) && event[0] === 'persist'), false);
+  }
+});
 test('a failed status read after durable save cannot reopen the form', async () => {
   const f = await downloaded(); f.state.lookupFails = true;
   const saved = await f.repo.saveDriverAction('report_incident', 'TRIP', incident);
@@ -213,7 +250,8 @@ test('photo preparation resizes/compresses to JPEG and rejects oversized or miss
   const exports = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/features/requests/incident_evidence.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
     exports, require(name) {
-      if (name === 'expo-file-system') return { File: class { get exists() { return state.exists; } get size() { return state.size; } } };
+      if (name === 'expo-file-system') return { File: class { get exists() { return state.exists; } get size() { return state.size; } delete() {} } };
+      if (name === 'expo-crypto') return { randomUUID: () => 'photo-stable-test-id' };
       if (name === 'expo-image-manipulator') return { SaveFormat: { JPEG: 'jpeg' }, ImageManipulator: { manipulate: () => ({ resize: (size) => calls.push(['resize', size]), renderAsync: async () => ({ saveAsync: async (options) => { calls.push(['save', options]); return { uri: 'compressed' }; } }) }) } };
       throw Error(name);
     },

@@ -8,14 +8,18 @@ import { getCachedValue, getOfflineScope, setCachedValue } from './cache';
 import { persistPODPhoto, removePODPhoto } from './files';
 import { enqueueOfflineOperation, getActiveOfflineOperation, getOfflineOperation, type OfflineOperationStatus } from './outbox';
 import { synchronizeOfflineOperation } from './sync';
+import type { EvidencePhoto, ServerEvidence } from '../features/evidence/types';
+import { persistEvidencePhotos, removeEvidencePhotos } from './evidence';
 
 export type DriverActionType = 'report_incident' | 'create_material_request';
 export type DriverActionPayload = {
+  server_result?: { evidence?: ServerEvidence[] };
   tripName: string;
   occurredAt: string;
   payload: Record<string, unknown>;
   photoUri?: string;
   photoFilename?: string;
+  evidencePhotos?: EvidencePhoto[];
 };
 export type SavedDriverAction = { operationId: string; status: OfflineOperationStatus; lastError?: string; draft?: DriverActionPayload };
 export type MaterialActionOptions = { setup: MobileRequestSetup; items: MaterialRequestItemOption[]; incomplete: boolean; policy: { offline_allowed: boolean; purposes: ('Purchase' | 'Material Issue')[]; max_items: number } };
@@ -23,17 +27,12 @@ export const DRIVER_CHOICES_NOTE = 'Choices downloaded for this trip only. Sync 
 
 const namespace = 'driver-action-options';
 
-/** Cached subsets are usable, but must not make the surrounding trip package claim completeness. */
-export class IncompleteDriverActionOptionsError extends Error {
-  constructor(message: string) { super(message); this.name = 'IncompleteDriverActionOptionsError'; }
-}
-
 /** Called only by the authorized trip-package download. Never broaden this to arbitrary item searches. */
-export async function downloadDriverActionOptions(tripName: string, expectedScope: string | null): Promise<void> {
+export async function downloadDriverActionOptions(tripName: string, expectedScope: string | null): Promise<string[]> {
   await assertOwner(expectedScope);
   if (!await getSession()) throw new Error('Sign in online to download request options.');
   const warnings: string[] = [];
-  await Promise.all([
+  const results = await Promise.allSettled([
     (async () => {
       const data = await getTripIncidents(tripName);
       await setCachedValue(namespace, `incidents:${tripName}`, data, expectedScope);
@@ -48,10 +47,14 @@ export async function downloadDriverActionOptions(tripName: string, expectedScop
         incomplete: !result.material_items_complete || !result.warehouses_complete, policy,
       };
       await setCachedValue(namespace, `material:${tripName}`, options, expectedScope);
-      if (options.incomplete) warnings.push('Material choices or warehouses are incomplete. Only downloaded authorized choices can be used.');
+      if (setup.permissions.material_request && options.incomplete) warnings.push(policy.offline_allowed
+        ? 'Material requests use only the downloaded authorized items and warehouses.'
+        : 'Material requests are unavailable offline because their required options are not available.');
     })(),
   ]);
-  if (warnings.length) throw new IncompleteDriverActionOptionsError(warnings.join(' '));
+  const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (failed) throw failed.reason;
+  return warnings;
 }
 
 function boundedItems(items: MaterialRequestItemOption[], limit = 20) {
@@ -101,7 +104,7 @@ export async function saveDriverAction(
   type: DriverActionType,
   tripName: string,
   payload: Record<string, unknown>,
-  photo?: { uri: string; filename: string } | null,
+  photo?: EvidencePhoto[] | { uri: string; filename: string } | null,
 ): Promise<SavedDriverAction> {
   const scope = await getOfflineScope();
   await assertOwner(scope);
@@ -116,7 +119,7 @@ export async function saveDriverAction(
 
 async function queueAndSync(
   type: DriverActionType, tripName: string, payload: Record<string, unknown>,
-  photo: { uri: string; filename: string } | null | undefined, scope: string | null,
+  photo: EvidencePhoto[] | { uri: string; filename: string } | null | undefined, scope: string | null,
 ): Promise<SavedDriverAction> {
   const active = await pendingDriverAction(type, tripName);
   if (active) return active;
@@ -140,18 +143,22 @@ async function queueAndSync(
   const evidence = payload.device_location ?? await captureDeviceLocation();
   await assertOwner(scope);
   let photoUri: string | undefined;
+  let evidencePhotos: EvidencePhoto[] = [];
   let operationId: string;
   try {
-    if (photo) photoUri = await persistPODPhoto(photo.uri, photo.filename);
+    if (Array.isArray(photo)) evidencePhotos = await persistEvidencePhotos(photo);
+    else if (photo) photoUri = await persistPODPhoto(photo.uri, photo.filename);
     await assertOwner(scope);
     operationId = await enqueueOfflineOperation(type, tripName, {
       tripName, occurredAt,
       // request_id is assigned from operationId by the sync handler, never a new UUID on retry.
       payload: { ...payload, occurred_at: occurredAt, device_location: evidence },
-      ...(photoUri && photo ? { photoUri, photoFilename: photo.filename } : {}),
+      ...(photoUri && photo && !Array.isArray(photo) ? { photoUri, photoFilename: photo.filename } : {}),
+      ...(evidencePhotos.length ? { evidencePhotos } : {}),
     } satisfies DriverActionPayload);
   } catch (error) {
     if (photoUri) { try { removePODPhoto(photoUri); } catch { /* Do not hide the save failure. */ } }
+    removeEvidencePhotos(evidencePhotos);
     throw error;
   }
   // Once enqueued, every network/auth/validation/dependency failure is a saved result, not a failed form.

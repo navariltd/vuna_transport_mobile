@@ -99,9 +99,15 @@ export async function acknowledgeOperation(
       const previous = await read<{ revision: number }>('trip-revision', tripName);
       await write('trip-revision', tripName, { revision: (previous?.revision ?? 0) + 1, needs_refresh: true });
     }
+    const completedPayload = { ...JSON.parse(current.payload), server_result: response };
+    if (['submit_pod', 'submit_transport_pod'].includes(operation.operationType)) {
+      await write('proof-history-local', operation.operationId, {
+        ...operation, payload: completedPayload, status: 'Completed', lastError: null, updatedAt: now,
+      });
+    }
     await transaction.runAsync(
       "UPDATE offline_outbox SET status = 'Completed', payload = ?, last_error = NULL, updated_at = ? WHERE scope = ? AND operation_id = ?",
-      JSON.stringify({ ...JSON.parse(current.payload), server_result: response }), now, scope, operation.operationId,
+      JSON.stringify(completedPayload), now, scope, operation.operationId,
     );
   });
 }

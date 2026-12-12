@@ -15,7 +15,9 @@ import { getSession } from '../../../auth/session';
 import { useConnectivity } from '../../../offline/connectivity';
 import { loadDriverIncidents, pendingDriverAction, reviewDriverAction, saveDriverAction, type SavedDriverAction } from '../../../offline/driver_request_repository';
 import { DriverActionResult } from '../../../features/requests/driver_action_result';
-import { IncidentPhotoPicker, type IncidentPhoto } from '../../../features/requests/incident_photo';
+import { normalizeEvidencePhotos } from '../../../offline/evidence';
+import { SubmittedEvidence } from '../../../features/proof-of-delivery/submitted_evidence';
+import { IncidentEvidenceReview, IncidentPhotoPicker, type IncidentPhoto } from '../../../features/requests/incident_photo';
 
 
 export default function TripIncidentsScreen() {
@@ -37,7 +39,7 @@ export default function TripIncidentsScreen() {
   const submitInFlight = useRef(false);
   const photoBusyRef = useRef(false);
   const [photoBusy, setPhotoBusy] = useState(false);
-  const [photo, setPhoto] = useState<IncidentPhoto | null>(null);
+  const [photos, setPhotos] = useState<IncidentPhoto[]>([]);
   const [saved, setSaved] = useState<SavedDriverAction | null>(null);
   const contentRef = useRef<ScrollViewInstance>(null);
   const [resolving, setResolving] = useState<VehicleIncidentSummary | null>(null);
@@ -77,8 +79,8 @@ export default function TripIncidentsScreen() {
         incident_type: incidentType,
         severity,
         vehicle_immobilized: vehicleImmobilized,
-      }, photo));
-      setPhoto(null);
+      }, photos));
+      setPhotos([]);
       setShowForm(false);
       setIncidentType('');
       setSeverity('Medium');
@@ -117,7 +119,7 @@ export default function TripIncidentsScreen() {
 
   if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
   if (operationId && !saved) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><StateView error={error || 'This saved incident is unavailable. Open Sync Center to review saved work.'} onRetry={load} /></SafeScreen>;
-  if (!data && saved) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><DriverActionResult saved={saved} /></SafeScreen>;
+  if (!data && saved) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><DriverActionResult saved={saved} /><IncidentEvidenceReview status={saved.status} photos={normalizeEvidencePhotos(saved.draft?.evidencePhotos, saved.draft?.photoUri, saved.draft?.photoFilename)} serverEvidence={saved.draft?.server_result?.evidence} /></SafeScreen>;
   if (!data) return <SafeScreen style={styles.screen}><ScreenHeader back title="Vehicle Incidents" /><StateView error={error || 'Vehicle Incidents are unavailable.'} onRetry={load} /></SafeScreen>;
 
   return <SafeScreen style={styles.screen}>
@@ -135,7 +137,7 @@ export default function TripIncidentsScreen() {
         <Pressable disabled={Boolean(saved) || submitting} onPress={() => setShowForm((current) => !current)} style={styles.reportButton}><Ionicons color={colors.surface} name={showForm ? 'close' : 'add'} size={18} /><Text style={styles.reportButtonText}>{showForm ? 'Cancel' : 'Report'}</Text></Pressable>
       </View>
 
-      {saved ? <DriverActionResult saved={saved} /> : null}
+      {saved ? <><DriverActionResult saved={saved} /><IncidentEvidenceReview status={saved.status} photos={normalizeEvidencePhotos(saved.draft?.evidencePhotos, saved.draft?.photoUri, saved.draft?.photoFilename)} serverEvidence={saved.draft?.server_result?.evidence} /></> : null}
       <Text style={styles.locationText}>Downloaded incident choices and history. Sync this trip online to refresh. Resolving incidents requires an online sign-in.</Text>
       {showForm && !saved ? <View style={styles.formCard}>
         <Text style={styles.formTitle}>What happened?</Text>
@@ -151,7 +153,7 @@ export default function TripIncidentsScreen() {
           <Toggle label="Driver affected" onPress={() => setDriverAffected((value) => !value)} selected={driverAffected} />
         </View>
         <Text style={styles.locationText}>Current location is recorded automatically when available.</Text>
-        <IncidentPhotoPicker photo={photo} disabled={submitting} onChange={setPhoto} onBusyChange={(busy) => { photoBusyRef.current = busy; setPhotoBusy(busy); }} onError={setError} />
+        <IncidentPhotoPicker photos={photos} disabled={submitting} onChange={setPhotos} onBusyChange={(busy) => { photoBusyRef.current = busy; setPhotoBusy(busy); }} onError={setError} />
         <Pressable disabled={submitting || photoBusy} onPress={() => void submitIncident()} style={[styles.submitButton, (submitting || photoBusy) && styles.disabled]}><Text style={styles.submitText}>{submitting ? 'Saving…' : 'Save incident'}</Text></Pressable>
       </View> : null}
 
@@ -175,7 +177,7 @@ function Toggle({ label, selected, onPress }: { label: string; selected: boolean
 
 function IncidentCard({ incident, onResolve }: { incident: VehicleIncidentSummary; onResolve: () => void }) {
   const resolved = ['Resolved', 'Closed'].includes(incident.resolution_status);
-  return <View style={styles.incidentCard}><View style={styles.incidentTop}><View style={styles.incidentCopy}><Text style={styles.incidentType}>{incident.incident_type}</Text><Text style={styles.incidentName}>{incident.name} · {incident.severity}</Text></View><View style={[styles.status, resolved && styles.statusResolved]}><Text style={[styles.statusText, resolved && styles.statusTextResolved]}>{incident.resolution_status}</Text></View></View><Text style={styles.description}>{incident.description}</Text>{incident.vehicle_immobilized ? <Text style={styles.immobilized}>Vehicle immobilized</Text> : null}{incident.resolution ? <View style={styles.resolutionSummary}><Text style={styles.label}>RESOLUTION</Text><Text style={styles.description}>{incident.resolution}</Text></View> : null}{!resolved ? <Pressable onPress={onResolve} style={styles.resolveOutline}><Text style={styles.resolveOutlineText}>Record resolution</Text><Ionicons color={colors.ink} name="arrow-forward" size={17} /></Pressable> : null}</View>;
+  return <View style={styles.incidentCard}><View style={styles.incidentTop}><View style={styles.incidentCopy}><Text style={styles.incidentType}>{incident.incident_type}</Text><Text style={styles.incidentName}>{incident.name} · {incident.severity}</Text></View><View style={[styles.status, resolved && styles.statusResolved]}><Text style={[styles.statusText, resolved && styles.statusTextResolved]}>{incident.resolution_status}</Text></View></View><Text style={styles.description}>{incident.description}</Text>{incident.vehicle_immobilized ? <Text style={styles.immobilized}>Vehicle immobilized</Text> : null}<SubmittedEvidence evidence={incident.evidence} />{incident.resolution ? <View style={styles.resolutionSummary}><Text style={styles.label}>RESOLUTION</Text><Text style={styles.description}>{incident.resolution}</Text></View> : null}{!resolved ? <Pressable onPress={onResolve} style={styles.resolveOutline}><Text style={styles.resolveOutlineText}>Record resolution</Text><Ionicons color={colors.ink} name="arrow-forward" size={17} /></Pressable> : null}</View>;
 }
 
 const styles = StyleSheet.create({

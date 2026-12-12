@@ -68,7 +68,11 @@ test('customer adapter preserves original row identity and receiver details', ()
   assert.equal(saved.received_by, 'John');
 });
 test('both confirmation adapters render the same shared PODForm, not separate form layouts', () => {
-  for (const file of ['features/proof-of-delivery/customer_confirmation.tsx', 'features/trips/transport_confirmation.tsx']) {
+  const legacyEntry = fs.readFileSync(path.join(__dirname, '../src/features/trips/transport_confirmation.tsx'), 'utf8');
+  assert.match(legacyEntry, /export \{ default \} from '\.\.\/proof-of-delivery\/transport_confirmation'/);
+  const route = fs.readFileSync(path.join(__dirname, '../src/app/trips/[tripName]/transfers/[stopName].tsx'), 'utf8');
+  assert.match(route, /features\/trips\/transport_confirmation/);
+  for (const file of ['features/proof-of-delivery/customer_confirmation.tsx', 'features/proof-of-delivery/transport_confirmation.tsx']) {
     const screen = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
     assert.match(screen, /<PODForm /);
     assert.doesNotMatch(screen, /<TextInput|<SignaturePad/);

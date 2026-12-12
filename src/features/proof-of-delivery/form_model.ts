@@ -1,3 +1,4 @@
+import type { EvidencePhoto } from '../evidence/types';
 import type { TransferProof } from '../trips/api';
 import type { ProofOfDeliveryDraft } from '../trips/types';
 
@@ -16,7 +17,7 @@ export type PODFormDraft = {
   items: PODFormItem[];
 };
 export type PODFormSubmission = {
-  draft: PODFormDraft; signatureSvg: string | null; photo: { uri: string; filename: string } | null;
+  draft: PODFormDraft; signatureSvg: string | null; photos: EvidencePhoto[]; photo?: { uri: string; filename: string } | null;
 };
 
 export const CUSTOMER_GOODS_LOCATIONS = [
