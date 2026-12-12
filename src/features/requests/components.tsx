@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -37,9 +38,9 @@ export function RequestScreen({
     return () => subscription.remove();
   }, [keyboardScrollOffset]);
 
-  if (loading) return <View style={styles.screen}><StateView loading /></View>;
+  if (loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
 
-  return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.screen}>
+  return <SafeScreen style={styles.screen}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.screen}>
     <ScrollView
       automaticallyAdjustKeyboardInsets
       contentContainerStyle={styles.content}
@@ -54,7 +55,7 @@ export function RequestScreen({
       {error ? <TaskErrorBanner message={error} /> : null}
       {children}
     </ScrollView>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingView></SafeScreen>;
 }
 
 export function TaskErrorBanner({ message, title = 'Action could not be completed' }: { message: string; title?: string }) {
@@ -119,7 +120,7 @@ export const requestStyles = StyleSheet.create({
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  content: { flexGrow: 1, padding: spacing.xl, paddingBottom: 48, paddingTop: 58 },
+  content: { flexGrow: 1, padding: spacing.xl, paddingBottom: 48, paddingTop: 16 },
   errorBanner: { alignItems: 'flex-start', backgroundColor: colors.dangerSoft, borderColor: '#E7B6B6', borderRadius: radius.md, borderWidth: 1, flexDirection: 'row', gap: 10, marginTop: spacing.lg, padding: 14 },
   errorIcon: { alignItems: 'center', backgroundColor: colors.surface, borderRadius: 99, height: 32, justifyContent: 'center', width: 32 },
   errorCopy: { flex: 1 },

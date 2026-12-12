@@ -32,10 +32,13 @@ if (transportReleaseTaskRequested && !transportHasReleaseSigning) {
 android.defaultConfig.versionCode = transportReleaseVersionCode
 android.defaultConfig.versionName = transportReleaseVersionName
 android.defaultConfig.ndk {
-    // Production Vuna Transport is distributed to physical ARM64 Android devices.
-    // The CI workflow separately passes this to React Native so it does not
-    // compile x86/x86_64 libraries only to discard them from the APK.
-    abiFilters 'arm64-v8a'
+    // Normal releases remain ARM64; local emulator builds may explicitly select x86_64.
+    def transportArchitectures = (findProperty('reactNativeArchitectures') ?: 'arm64-v8a').split(',')
+    if (transportArchitectures.any { !(it in ['arm64-v8a', 'x86_64']) }) {
+        throw new GradleException('Unsupported Vuna Transport Android architecture.')
+    }
+    abiFilters.clear()
+    abiFilters.addAll(transportArchitectures)
 }
 def transportReleaseSigning = android.signingConfigs.maybeCreate('release')
 transportReleaseSigning.storeFile = file(transportReleaseStoreFile ?: 'missing-release-keystore')

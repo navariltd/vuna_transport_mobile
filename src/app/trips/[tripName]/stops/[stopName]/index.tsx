@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../../../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import * as Linking from 'expo-linking';
@@ -12,6 +13,7 @@ import type { DeliveryNoteDetails } from '../../../../../features/trips/types';
 import { loadDeliveryNoteDetails } from '../../../../../offline/trip_repository';
 import { colors, radius, spacing } from '../../../../../shared/theme';
 import { useStopNavigation } from '../../../../../features/trips/use_stop_navigation';
+import { StopProofLink } from '../../../../../features/proof-of-delivery/stop_proof_link';
 
 export default function DeliveryNoteScreen() {
   const router = useRouter();
@@ -23,11 +25,11 @@ export default function DeliveryNoteScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const navigate = useStopNavigation(tripName, details?.stop);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     if (!tripName || !stopName) return;
     try {
       setError('');
-      const result = await loadDeliveryNoteDetails(tripName, stopName);
+      const result = await loadDeliveryNoteDetails(tripName, stopName, refresh);
       setDetails(result.data);
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load the Delivery Note.');
@@ -38,8 +40,8 @@ export default function DeliveryNoteScreen() {
   }, [stopName, tripName]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
-  if (!fontsLoaded || loading) return <View style={styles.screen}><StateView loading /></View>;
-  if (error || !details) return <View style={styles.screen}><ScreenHeader back title="Delivery Note" /><StateView error={error || 'Delivery Note not found.'} onRetry={load} /></View>;
+  if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
+  if (error || !details) return <SafeScreen style={styles.screen}><ScreenHeader back title="Delivery Note" /><StateView error={error || 'Delivery Note not found.'} onRetry={load} /></SafeScreen>;
 
   const { stop, delivery_note: note } = details;
   const submittedPod = details.proof_of_delivery?.docstatus === 1 ? details.proof_of_delivery : null;
@@ -57,12 +59,13 @@ export default function DeliveryNoteScreen() {
   );
 
   return (
-    <View style={styles.screen}>
+    <SafeScreen style={styles.screen}>
       <StatusBar style="dark" />
       <ScrollView
+        style={{ flex: 1 }}
         removeClippedSubviews={false}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={colors.ink} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} tintColor={colors.ink} />}
       >
         <ScreenHeader back title="Delivery Note" />
         {stop.unplanned_pickups_enabled || Boolean(stop.unplanned_collection_count) ? <Pressable onPress={() => router.push(`/trips/${encodeURIComponent(tripName)}/collections/${encodeURIComponent(stopName)}` as never)} style={styles.outlineButton}>
@@ -107,19 +110,20 @@ export default function DeliveryNoteScreen() {
           </View>
         </Section> : null}
         {awaitingSync ? <View style={styles.pendingCard}><Ionicons color={colors.warning} name="cloud-upload-outline" size={24} /><View style={styles.completedCopy}><Text style={styles.pendingTitle}>Delivery saved</Text><Text style={styles.pendingText}>Awaiting synchronization</Text></View></View> : null}
+        <StopProofLink tripName={tripName} stopName={stopName} serverName={submittedPod?.name || (stop.proof_of_delivery?.docstatus === 1 ? stop.proof_of_delivery.name : undefined)} />
         {!deliveryRecorded && stop.requires_trip_start ? <View style={styles.startNotice}><Ionicons color={colors.muted} name="information-circle-outline" size={20} /><Text style={styles.startNoticeText}>Start the Delivery Trip before recording arrival at this stop.</Text></View> : null}
       </ScrollView>
-      {!deliveryRecorded ? <View style={styles.footer}>
+      {!deliveryRecorded && canCompleteDelivery ? <View style={styles.footer}>
         {canCompleteDelivery ? <Pressable onPress={() => router.push(`/trips/${encodeURIComponent(tripName)}/stops/${encodeURIComponent(stopName)}/pod` as never)} style={styles.primary}><Text style={styles.primaryText}>Complete delivery</Text><Ionicons color={colors.surface} name="arrow-forward" size={20} /></Pressable> : null}
       </View> : null}
       {deliveryRecorded && nextAction ? <View style={styles.footer}><Pressable style={styles.primary} onPress={() => router.replace(stopActionPath(tripName, stopName, nextAction) as never)}><Text style={styles.primaryText}>Next task · {taskTitle(nextAction)}</Text><Ionicons name="arrow-forward" size={20} color={colors.surface} /></Pressable></View> : null}
-    </View>
+    </SafeScreen>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  content: { padding: spacing.xl, paddingBottom: 120, paddingTop: 58 },
+  content: { padding: spacing.xl, paddingBottom: 24, paddingTop: 16 },
   map: { marginHorizontal: -spacing.xl, marginTop: spacing.lg },
   titleRow: { alignItems: 'flex-start', flexDirection: 'row', gap: 12, justifyContent: 'space-between', marginTop: spacing.lg },
   titleCopy: { flex: 1 },
@@ -169,7 +173,7 @@ const styles = StyleSheet.create({
   proofSubtle: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 12, marginTop: 4 },
   startNotice: { alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radius.sm, borderWidth: 1, flexDirection: 'row', gap: 9, marginTop: spacing.xl, padding: 14 },
   startNoticeText: { color: colors.muted, flex: 1, fontFamily: 'Inter_500Medium', fontSize: 12, lineHeight: 18 },
-  footer: { backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: 1, bottom: 0, left: 0, padding: 16, paddingBottom: 28, position: 'absolute', right: 0 },
+  footer: { backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: 1, padding: 16 },
   primary: { alignItems: 'center', backgroundColor: colors.ink, borderRadius: radius.sm, flexDirection: 'row', justifyContent: 'center', minHeight: 54 },
   primaryText: { color: colors.surface, fontFamily: 'Inter_600SemiBold', fontSize: 15, marginRight: 10 },
 });

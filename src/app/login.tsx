@@ -5,10 +5,12 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConnectivityBadge } from '../offline/components';
 import { clearSession, getPendingSession, loginAndRegisterDevice, MobileAccessError, refreshDeviceRegistration } from '../auth/session';
 import { requestOfflineSync } from '../offline/sync';
 import { getOnboardingRecord } from '../storage/onboarding';
 import { ChangeSite } from '../features/settings/ChangeSite';
+import { OfflineUnlockButton } from '../auth/offline_access';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -89,11 +91,12 @@ export default function LoginScreen() {
       <StatusBar style="dark" />
       <ScrollView
         alwaysBounceVertical
-        contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 16) }]}
+        contentContainerStyle={[styles.content, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 16), paddingLeft: 28 + insets.left, paddingRight: 28 + insets.right }]}
         refreshControl={blocked ? <RefreshControl refreshing={loading} onRefresh={() => { void checkAccess(); }} tintColor="#111111" /> : undefined}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
       >
+        <View style={{ alignItems: 'flex-end' }}><ConnectivityBadge /></View>
         <View style={styles.form}>
           <Image accessibilityLabel="Vuna Transport" accessible source={require('../../assets/vuna-transport-logo.png')} resizeMode="contain" style={styles.logo} />
           <Text style={styles.title}>{blocked ? 'Device approval needed' : 'Sign in to continue.'}</Text>
@@ -123,6 +126,7 @@ export default function LoginScreen() {
             </View>
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Pressable disabled={loading || !device.installation_id} onPress={signIn} style={styles.button}>{loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Sign in</Text>}</Pressable>
+            <OfflineUnlockButton siteUrl={siteUrl} disabled={loading} onUnlocked={() => router.replace('/dashboard')} />
           </> : <>
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Pressable disabled={loading || !device.installation_id} onPress={() => { void checkAccess(); }} style={styles.button}>{loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Check again</Text>}</Pressable>

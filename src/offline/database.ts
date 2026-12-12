@@ -1,11 +1,12 @@
 import * as SQLite from 'expo-sqlite';
+import { FRAPPE_STORE_SCHEMA } from './frappe_store';
 
 const DATABASE_NAME = 'vuna_transport_mobile.db';
 
 let databasePromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 export async function getOfflineDatabase() {
-  if (!databasePromise) databasePromise = openDatabase();
+  if (!databasePromise) databasePromise = openDatabase().catch((error) => { databasePromise = null; throw error; });
   return databasePromise;
 }
 
@@ -42,5 +43,6 @@ async function openDatabase() {
 
     UPDATE offline_outbox SET status = 'Pending' WHERE status = 'Syncing';
   `);
+  await database.execAsync(FRAPPE_STORE_SCHEMA);
   return database;
 }

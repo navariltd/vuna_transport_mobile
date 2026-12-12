@@ -9,6 +9,7 @@ import { mappedStops, navigationMapPath, stopLabel, type TripMapProps } from './
 import { mapStyles as styles } from './openstreet_trip_map';
 import type { MobileRoadRoute } from './road_route_model';
 import { fullscreenMap } from './fullscreen_map_store';
+import { ConnectivityBadge } from '../../offline/components';
 
 export type GoogleTripMapProps = TripMapProps & {
   roadRoute?: MobileRoadRoute;
@@ -125,14 +126,17 @@ function GoogleMapCanvas({ stops, activeStop, height = 250, fullscreen = false, 
           style={styles.map}
           onMapViewControllerCreated={controllerCreated}
         />
-        {onShowRoute ? <View style={{ position: 'absolute', left: 10, top: fullscreen ? 44 : 10, maxWidth: '72%' }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 10, top: 10, maxWidth: '72%', gap: 8, alignItems: 'flex-start' }}>
+          <ConnectivityBadge />
+        {onShowRoute ? <>
           <Pressable accessibilityRole="button" accessibilityLabel={roadRoute ? 'Hide road route' : 'Show road route'} disabled={routeLoading} onPress={roadRoute ? onHideRoute : onShowRoute}
             style={{ backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' }}>
             <Text style={{ color: colors.ink }}>{routeLoading ? 'Loading road route…' : roadRoute ? 'Hide road route' : 'Show road route'}</Text>
           </Pressable>
           {roadRoute ? <Text style={{ color: colors.ink, backgroundColor: colors.surface, padding: 4, fontSize: 11 }}>Planned stops · Not turn-by-turn navigation</Text> : null}
           {routeError ? <Text accessibilityRole="alert" numberOfLines={4} style={{ color: colors.ink, backgroundColor: colors.surface, padding: 8 }}>{routeError}</Text> : null}
-        </View> : null}
+        </> : null}
+        </View>
         {notice ? <View pointerEvents="none" style={[styles.notice, { bottom: 36, maxWidth: '80%' }]}><Text style={styles.noticeText}>{notice}</Text></View> : null}
         <View style={[styles.controls, fullscreen && styles.fullscreenControls]}>
           <Pressable accessibilityLabel={fullscreen ? 'Close full screen map' : 'Open full screen map'} style={styles.controlButton} onPress={fullscreen ? onClose : onExpand}><Ionicons color={colors.ink} size={20} name={fullscreen ? 'contract-outline' : 'expand-outline'} /></Pressable>

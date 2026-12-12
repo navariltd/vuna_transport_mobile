@@ -1,3 +1,4 @@
+import { SafeScreen } from '../shared/safe_screen';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
@@ -19,6 +20,8 @@ import {
   synchronizePendingOperations,
 } from '../offline/sync';
 import { colors, radius, spacing } from '../shared/theme';
+import { getCachedValue, getOfflineScope } from '../offline/cache';
+import type { OfflinePackageStatus } from '../offline/work_package';
 
 export default function SyncCenterScreen() {
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
@@ -29,11 +32,18 @@ export default function SyncCenterScreen() {
   const [syncing, setSyncing] = useState(false);
   const [activeOperation, setActiveOperation] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [download, setDownload] = useState<OfflinePackageStatus | null>(null);
 
   const load = useCallback(async () => {
     try {
       setError('');
-      setOperations(await getOfflineOperations());
+      const scope = await getOfflineScope();
+      const [saved, packageStatus] = await Promise.all([
+        getOfflineOperations(), getCachedValue<OfflinePackageStatus>('trip-package', 'current'),
+      ]);
+      if (scope !== await getOfflineScope()) return;
+      setOperations(saved);
+      setDownload(packageStatus?.value || null);
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load synchronization history.');
     } finally {
@@ -50,6 +60,8 @@ export default function SyncCenterScreen() {
   ), [operations]);
   const outstanding = counts.Pending + counts.Syncing + counts.Failed + counts['Needs Attention'];
   const automaticallyRetryable = counts.Pending + counts.Failed;
+  const downloadIssues = Array.isArray(download?.issues) ? download.issues : [];
+  const actionIssues = Array.isArray(download?.action_issues) ? download.action_issues : [];
 
   const syncAll = async () => {
     if (isOffline) return Alert.alert('You are offline', 'Connect to the internet before synchronizing.');
@@ -92,21 +104,39 @@ export default function SyncCenterScreen() {
     ],
   );
 
-  if (!fontsLoaded || loading) return <View style={styles.screen}><StateView loading /></View>;
+  if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
 
   return (
-    <View style={styles.screen}>
+    <SafeScreen style={styles.screen}>
       <StatusBar style="dark" />
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl onRefresh={() => { setRefreshing(true); void load(); }} refreshing={refreshing} tintColor={colors.ink} />}
       >
         <ScreenHeader back title="Sync Center" />
+        {download && !download.data_complete ? <View style={[styles.connection, styles.connectionOffline]}>
+          <Ionicons color={colors.warning} name="cloud-download-outline" size={20} />
+          <View style={styles.connectionCopy}>
+            <Text style={styles.connectionTitle}>Offline download incomplete</Text>
+            <Text style={styles.connectionMessage}>Refresh Home when online to retry.</Text>
+            {downloadIssues.slice(0, 5).map((issue, index) => <Text key={`${issue.reference}:${index}`} style={styles.connectionMessage}>{issue.reference}: {issue.message}</Text>)}
+            {downloadIssues.length > 5 ? <Text style={styles.connectionMessage}>And {downloadIssues.length - 5} more.</Text> : null}
+          </View>
+        </View> : null}
+        {actionIssues.length > 0 ? <View style={[styles.connection, styles.connectionOffline]}>
+          <Ionicons color={colors.warning} name="information-circle-outline" size={20} />
+          <View style={styles.connectionCopy}>
+            <Text style={styles.connectionTitle}>Additional offline options unavailable</Text>
+            <Text style={styles.connectionMessage}>Some incident or request options could not download. Refresh Home online to retry.</Text>
+            {actionIssues.slice(0, 5).map((issue, index) => <Text key={`${issue.reference}:${index}`} style={styles.connectionMessage}>{issue.reference}: {issue.message}</Text>)}
+            {actionIssues.length > 5 ? <Text style={styles.connectionMessage}>And {actionIssues.length - 5} more.</Text> : null}
+          </View>
+        </View> : null}
         <View style={[styles.connection, isOffline ? styles.connectionOffline : styles.connectionOnline]}>
           <Ionicons color={isOffline ? colors.warning : colors.success} name={isOffline ? 'cloud-offline-outline' : 'cloud-done-outline'} size={20} />
           <View style={styles.connectionCopy}>
             <Text style={styles.connectionTitle}>{isOffline ? 'Offline' : 'Connected'}</Text>
-            <Text style={styles.connectionMessage}>{isOffline ? 'Saved work will remain on this device.' : outstanding ? `${outstanding} item${outstanding === 1 ? '' : 's'} waiting to synchronize.` : 'All saved work is synchronized.'}</Text>
+            <Text style={styles.connectionMessage}>{isOffline ? 'Saved work will remain on this device.' : outstanding ? `${outstanding} item${outstanding === 1 ? '' : 's'} waiting to synchronize.` : 'No saved submissions are waiting to upload.'}</Text>
           </View>
         </View>
 
@@ -140,7 +170,7 @@ export default function SyncCenterScreen() {
           </View>
         )}
       </ScrollView>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -152,7 +182,15 @@ function OperationCard({ operation, busy, onRetry }: { operation: OfflineOperati
   const payload = operation.payload as Partial<OfflinePODPayload>;
   const reviewable = operation.operationType === 'submit_pod' && payload.tripName && payload.stopName && operation.status !== 'Completed';
   const retryable = ['Pending', 'Failed', 'Needs Attention'].includes(operation.status);
-  const title = operation.operationType === 'submit_pod' ? 'Proof of Delivery' : operation.operationType === 'submit_transport_pod' ? 'Pickup / transfer handover' : operation.operationType;
+  const actionRoute: Record<string, string> = { report_incident: 'incidents', create_material_request: 'requests/material-request', create_fuel_request: 'requests/fuel-request' };
+  const savedActionPath = payload.tripName && actionRoute[operation.operationType]
+    ? `/trips/${encodeURIComponent(payload.tripName)}/${actionRoute[operation.operationType]}?operationId=${encodeURIComponent(operation.operationId)}` : undefined;
+  const titles: Record<string, string> = {
+    submit_pod: 'Proof of Delivery', submit_transport_pod: 'Pickup / transfer handover',
+    start_trip: 'Trip start', complete_trip: 'Trip completion', report_incident: 'Vehicle incident',
+    create_material_request: 'Material request', create_fuel_request: 'Fuel request',
+  };
+  const title = titles[operation.operationType] || operation.operationType;
   const reference = payload.pod?.delivery_note || operation.entityKey;
 
   return <View style={styles.operationCard}>
@@ -166,7 +204,8 @@ function OperationCard({ operation, busy, onRetry }: { operation: OfflineOperati
     {payload.pod?.customer ? <Text style={styles.customer}>{payload.pod.customer}</Text> : null}
     <Text style={styles.metadata}>{formatTimestamp(operation.updatedAt)} · {operation.attemptCount} {operation.attemptCount === 1 ? 'attempt' : 'attempts'}</Text>
     {operation.lastError ? <View style={styles.errorBox}><Ionicons color={colors.danger} name="alert-circle-outline" size={17} /><Text style={styles.errorText}>{operation.lastError}</Text></View> : null}
-    {reviewable || retryable ? <View style={styles.actions}>
+    {reviewable || savedActionPath || retryable ? <View style={styles.actions}>
+      {savedActionPath ? <Pressable onPress={() => router.push(savedActionPath as never)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Review</Text></Pressable> : null}
       {reviewable ? <Pressable onPress={() => router.push(`/trips/${encodeURIComponent(payload.tripName!)}/stops/${encodeURIComponent(payload.stopName!)}/pod` as never)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Review</Text></Pressable> : null}
       {retryable ? <Pressable disabled={busy} onPress={onRetry} style={styles.retryButton}>{busy ? <ActivityIndicator color={colors.surface} size="small" /> : <><Ionicons color={colors.surface} name="refresh" size={16} /><Text style={styles.retryButtonText}>Retry</Text></>}</Pressable> : null}
     </View> : null}
@@ -186,7 +225,7 @@ function formatTimestamp(value: string) {
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  content: { flexGrow: 1, padding: spacing.xl, paddingBottom: 60, paddingTop: 58 },
+  content: { flexGrow: 1, padding: spacing.xl, paddingBottom: 60, paddingTop: 16 },
   connection: { alignItems: 'center', borderRadius: radius.md, flexDirection: 'row', gap: 12, marginTop: spacing.lg, padding: spacing.md },
   connectionOnline: { backgroundColor: colors.successSoft },
   connectionOffline: { backgroundColor: colors.warningSoft },

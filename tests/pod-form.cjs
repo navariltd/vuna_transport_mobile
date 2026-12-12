@@ -7,7 +7,7 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '../src/features/proof-of-delivery/form_model.ts'), 'utf8');
 const model = {};
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: model });
-const customer = { customer: 'Customer', delivery_note: 'DN', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'DNI', item_code: 'MILK', ordered_qty: 20, delivered_qty: 20, uom: 'Carton' }] };
+const customer = { customer: 'Customer', delivery_note: 'DN', goods_location: 'Still With Vehicle', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'DNI', item_code: 'MILK', ordered_qty: 20, delivered_qty: 20, uom: 'Carton' }] };
 const depot = { task: 'TASK', task_type: 'Transfer Receipt', received_by: 'Jane', reference_name: 'STE', rejection_reasons: ['Damage'], items: [{ source_row: 'SED', item_code: 'MILK', planned_qty: 20, qty: 20, uom: 'Carton', batch_no: 'B1', serial_no: 'S1\nS2' }] };
 
 test('customer and depot use identical accepted/rejected arithmetic and reason validation', () => {
@@ -68,9 +68,30 @@ test('customer adapter preserves original row identity and receiver details', ()
   assert.equal(saved.received_by, 'John');
 });
 test('both confirmation adapters render the same shared PODForm, not separate form layouts', () => {
-  for (const file of ['features/proof-of-delivery/customer_confirmation.tsx', 'features/trips/transport_confirmation.tsx']) {
+  const legacyEntry = fs.readFileSync(path.join(__dirname, '../src/features/trips/transport_confirmation.tsx'), 'utf8');
+  assert.match(legacyEntry, /export \{ default \} from '\.\.\/proof-of-delivery\/transport_confirmation'/);
+  const route = fs.readFileSync(path.join(__dirname, '../src/app/trips/[tripName]/transfers/[stopName].tsx'), 'utf8');
+  assert.match(route, /features\/trips\/transport_confirmation/);
+  for (const file of ['features/proof-of-delivery/customer_confirmation.tsx', 'features/proof-of-delivery/transport_confirmation.tsx']) {
     const screen = fs.readFileSync(path.join(__dirname, '../src', file), 'utf8');
     assert.match(screen, /<PODForm /);
     assert.doesNotMatch(screen, /<TextInput|<SignaturePad/);
   }
+});
+
+test('customer rejection requires an explicit Goods Location, without guessing a vehicle default', () => {
+  const draft = model.customerForm({ ...customer, goods_location: undefined });
+  assert.equal(draft.goodsLocation, undefined);
+  assert.equal(model.validatePODForm(draft).goodsLocation, undefined);
+  Object.assign(draft.items[0], { accepted: '15', reason: 'Damage' });
+  assert.match(model.validatePODForm(draft).goodsLocation, /Select Goods Location/);
+  draft.goodsLocation = 'Unknown';
+  assert.ok(model.validatePODForm(draft).goodsLocation);
+  draft.goodsLocation = 'Left With Customer';
+  assert.equal(model.validatePODForm(draft).goodsLocation, undefined);
+  const queued = JSON.parse(JSON.stringify(model.applyCustomerForm(customer, draft)));
+  assert.equal(queued.goods_location, 'Left With Customer');
+  assert.equal(model.customerForm(queued).goodsLocation, 'Left With Customer');
+  draft.items[0].accepted = '20';
+  assert.equal(model.applyCustomerForm(customer, draft).goods_location, '');
 });

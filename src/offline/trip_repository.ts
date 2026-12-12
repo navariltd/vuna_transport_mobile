@@ -2,60 +2,81 @@ import { getOfflineWork, isConnectivityFailure } from '../auth/session';
 import { getDeliveryNoteDetails, getTripDetails, prepareProofOfDelivery } from '../features/trips/api';
 import type { DeliveryNoteDetails, DeliveryTrip, ProofOfDeliveryDraft } from '../features/trips/types';
 import { readThroughCache, type ReadThroughResult } from './read_through';
-import { getCachedValue, setCachedValue } from './cache';
+import { getCachedValue, getOfflineScope, setCachedValue } from './cache';
+import { downloadTripPackage, isCustomerProofSnapshot, type OfflineManifest, type OfflinePackageStatus } from './work_package';
+import { getOfflineDatabase } from './database';
+import { loadStoredCustomerProof } from './frappe_store';
+import { getTripOfflineOperations, hasOutstandingTripOperations } from './outbox';
+import { projectTripOperations } from './trip_state';
+import { beginSyncActivity } from './sync_activity';
 
 type AssignedTripsResponse = {
+  offline_data?: OfflinePackageStatus;
   linked: boolean;
   driver?: { full_name: string };
   message?: string;
   trips?: DeliveryTrip[];
 };
 
-type OfflineManifest = {
-  assigned: AssignedTripsResponse;
-  delivery_notes: DeliveryNoteDetails[];
-  rejection_reasons?: string[];
-  synced_at: string;
-};
-
 export async function loadAssignedTrips(
   installationId: string,
   deviceIdentifier?: string | null,
+  refresh = false,
 ): Promise<ReadThroughResult<AssignedTripsResponse>> {
-  const result = await readThroughCache<OfflineManifest>('offline-manifest', 'current', () =>
-    getOfflineWork(installationId, deviceIdentifier),
+  const scope = await getOfflineScope();
+  let finishDownload: (() => void) | undefined;
+  try {
+  let packageStatus: OfflinePackageStatus | undefined;
+  const result = await readThroughCache<OfflineManifest>('offline-manifest', 'current', () => {
+    finishDownload = beginSyncActivity(scope, 'download');
+    return getOfflineWork(installationId, deviceIdentifier);
+  },
+    { preferCache: !refresh },
   );
 
   if (result.source === 'server') {
     await Promise.all(
       [
         ...((result.data.assigned.trips || []).map((trip) =>
-          setCachedValue('delivery-trip', trip.name, { trip }),
+          setCachedValue('delivery-trip', trip.name, { trip }, scope),
         )),
         ...result.data.delivery_notes.map((details) =>
-          setCachedValue('delivery-note', `${details.trip.name}:${details.stop.name}`, details),
+          setCachedValue('delivery-note', `${details.trip.name}:${details.stop.name}`, details, scope),
         ),
         setCachedValue('pod-options', 'current', {
           rejectionReasons: result.data.rejection_reasons || [],
-        }),
+        }, scope),
       ],
     );
+    packageStatus = await downloadTripPackage(result.data, scope);
   }
+  if (!packageStatus) packageStatus = (await getCachedValue<OfflinePackageStatus>('trip-package', 'current'))?.value;
   return {
-    data: result.data.assigned,
+    data: { ...result.data.assigned, trips: await Promise.all((result.data.assigned.trips || []).map(async (trip) => projectTripOperations(trip, await getTripOfflineOperations(trip.name)))), offline_data: packageStatus },
     source: result.source,
     cachedAt: result.cachedAt || result.data.synced_at,
   } as ReadThroughResult<AssignedTripsResponse>;
+  } finally {
+    finishDownload?.();
+  }
 }
 
-export function loadTripDetails(tripName: string) {
-  return readThroughCache<{ trip: DeliveryTrip }>('delivery-trip', tripName, () => getTripDetails(tripName));
+export async function loadTripDetails(tripName: string, refresh = false) {
+  const scope = await getOfflineScope();
+  const debt = await getCachedValue<{ revision: number; needs_refresh: boolean }>('trip-revision', tripName);
+  const result = await readThroughCache<{ trip: DeliveryTrip }>('delivery-trip', tripName, () => getTripDetails(tripName), { preferCache: !refresh && !debt?.value.needs_refresh });
+  if (result.source === 'server' && debt) await setCachedValue('trip-revision', tripName, { ...debt.value, needs_refresh: false }, scope, debt);
+  return { ...result, data: { trip: projectTripOperations(result.data.trip, await getTripOfflineOperations(tripName)) } };
 }
 
-export function loadDeliveryNoteDetails(tripName: string, stopName: string) {
-  return readThroughCache<DeliveryNoteDetails>('delivery-note', `${tripName}:${stopName}`, () =>
+export async function loadDeliveryNoteDetails(tripName: string, stopName: string, refresh = false) {
+  const result = await readThroughCache<DeliveryNoteDetails>('delivery-note', `${tripName}:${stopName}`, () =>
     getDeliveryNoteDetails(tripName, stopName),
+    { preferCache: !refresh },
   );
+  const trip = await loadTripDetails(tripName);
+  const stop = trip.data.trip.stops.find((row) => row.name === stopName);
+  return { ...result, data: { ...result.data, trip: { ...result.data.trip, ...trip.data.trip }, stop: stop || result.data.stop } };
 }
 
 export async function cacheStartedTrip(trip: Partial<DeliveryTrip> & Pick<DeliveryTrip, 'name'>) {
@@ -154,6 +175,8 @@ export async function cachePendingProofOfDelivery(
 }
 
 export async function cacheSynchronizedTrip(trip: DeliveryTrip) {
+  // A start/POD acknowledgement must not erase later unsynchronized proof overlays.
+  if (await hasOutstandingTripOperations(trip.name)) return;
   const cachedManifest = await getCachedValue<OfflineManifest>('offline-manifest', 'current');
   const updates: Promise<unknown>[] = [setCachedValue('delivery-trip', trip.name, { trip })];
 
@@ -211,6 +234,7 @@ export async function loadProofOfDeliveryDraft(tripName: string, stopName: strin
       'proof-of-delivery',
       `${tripName}:${stopName}`,
       () => prepareProofOfDelivery(tripName, stopName),
+      { preferCache: true },
     );
   } catch (error) {
     if (!isConnectivityFailure(error)) throw error;
@@ -218,7 +242,12 @@ export async function loadProofOfDeliveryDraft(tripName: string, stopName: strin
       getCachedValue<DeliveryNoteDetails>('delivery-note', `${tripName}:${stopName}`),
       getCachedValue<{ rejectionReasons: string[] }>('pod-options', 'current'),
     ]);
-    if (!details) throw error;
+    if (!details) {
+      const scope = await getOfflineScope();
+      const stored = scope ? await loadStoredCustomerProof(await getOfflineDatabase(), scope, tripName, stopName) : null;
+      if (!isCustomerProofSnapshot(stored)) throw error;
+      return { data: { ...stored, rejection_reasons: options?.value.rejectionReasons || [] }, source: 'cache' };
+    }
 
     const { delivery_note: note, stop } = details.value;
     const pod: ProofOfDeliveryDraft = {

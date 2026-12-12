@@ -69,5 +69,16 @@ test('offline synchronization never requests another device fix', () => {
   assert.doesNotMatch(sync, /captureDeviceLocation|LocationManager/);
   assert.match(sync, /\.\.\.payload\.pod/);
   const customer = fs.readFileSync(path.join(__dirname, '../src/features/proof-of-delivery/customer_confirmation.tsx'), 'utf8');
-  assert.match(customer, /pod\.device_location \|\| await captureDeviceLocation/);
+  // Queued submissions are immutable: open their read-only receipt and return
+  // before requesting a fresh fix or copying photos.
+  const submit = customer.slice(customer.indexOf('const submit ='));
+  const guardStart = submit.indexOf('if (existing)');
+  const capture = submit.indexOf('await captureDeviceLocation()');
+  assert.ok(guardStart >= 0 && capture > guardStart);
+  const guard = submit.slice(guardStart, capture);
+  assert.match(guard, /router\.replace/);
+  assert.match(guard, /operation:/);
+  assert.match(guard, /return;/);
+  assert.ok(submit.indexOf('saveProofOnDevice(') > capture);
+  assert.doesNotMatch(customer, /updateOfflineOperation/);
 });

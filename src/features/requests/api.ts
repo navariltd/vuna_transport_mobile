@@ -2,6 +2,15 @@ import { callMobileMethod } from '../../auth/session';
 import { getOnboardingRecord } from '../../storage/onboarding';
 import type { CreatedMobileRequest, MaterialRequestItemOption, MobileRequestDetail, MobileRequestHistoryItem, MobileRequestSetup } from './types';
 
+/** Download only during an authorized trip-package sync. */
+export async function getDriverOfflineActionSetup(tripName: string): Promise<import('./types').DriverOfflineActionSetup> {
+  return callMobileMethod(
+    'vuna_transport.api.get_mobile_trip_offline_action_setup',
+    { ...(await requestArgs()), trip_name: tripName },
+    'Could not download driver action options.',
+  );
+}
+
 async function requestArgs() {
   const record = await getOnboardingRecord();
   if (!record) throw new Error('This device has not been connected to a Vuna Transport site.');
@@ -66,10 +75,12 @@ export async function createExpenseClaim(
 export async function createMaterialRequest(
   tripName: string,
   payload: Record<string, unknown>,
+  ownerScope?: string,
 ): Promise<CreatedMobileRequest> {
   return callMobileMethod(
     'vuna_transport.api.create_mobile_trip_material_request',
     { ...(await requestArgs()), trip_name: tripName, payload },
     'Could not create the Material Request.',
+    undefined, ownerScope,
   );
 }

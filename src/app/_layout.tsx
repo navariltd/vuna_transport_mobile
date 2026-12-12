@@ -5,13 +5,18 @@ import { ConnectivityProvider } from '../offline/connectivity';
 import { OfflineSyncProvider } from '../offline/sync';
 import { AppUpdateProvider } from '../features/appUpdates/AppUpdateProvider';
 import { AppUpdatePrompt } from '../features/appUpdates/AppUpdateCard';
+import { OfflineAccessGate } from '../auth/offline_access';
+import { getUnlockedOfflineWorkspace } from '../auth/offline_workspace';
 
 export default function RootLayout() {
   const router = useRouter();
-  useEffect(() => subscribeToSessionInterruption((reason) => {
+  useEffect(() => subscribeToSessionInterruption((reason) => { void (async () => {
+    if (reason === 'expired') {
+      try { if (await getUnlockedOfflineWorkspace()) return; } catch { /* Fail closed to sign-in. */ }
+    }
     if (router.canDismiss()) router.dismissAll();
     router.replace({ pathname: '/login', params: { reason } });
-  }), [router]);
+  })(); }), [router]);
   return (
     <ConnectivityProvider>
       <OfflineSyncProvider>
@@ -21,6 +26,7 @@ export default function RootLayout() {
             <Stack.Screen name="login" />
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="sync-center" />
+            <Stack.Screen name="proofs/[proofId]" />
             <Stack.Screen name="map/[mapId]" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/navigation/[stopName]" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/index" />
@@ -32,6 +38,7 @@ export default function RootLayout() {
             <Stack.Screen name="trips/[tripName]/stops/[stopName]/pod" />
           </Stack>
           <AppUpdatePrompt />
+          <OfflineAccessGate />
         </AppUpdateProvider>
       </OfflineSyncProvider>
     </ConnectivityProvider>

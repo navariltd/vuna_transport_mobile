@@ -57,6 +57,7 @@ export type DeliveryStop = {
 };
 
 export type TransportTask = {
+  modified?: string;
   name: string;
   task_type: string;
   operation_label?: string;
@@ -73,6 +74,7 @@ export type TransportTask = {
 };
 
 export type DeliveryTrip = {
+  offline_status?: 'Awaiting Sync' | 'Needs Attention';
   name: string;
   status: string;
   erpnext_status?: string;
@@ -90,11 +92,13 @@ export type DeliveryTrip = {
   actions?: {
     can_start: boolean;
     can_report_incident: boolean;
+    can_complete?: boolean;
   };
   stops: DeliveryStop[];
 };
 
 export type VehicleIncidentSummary = {
+  evidence?: import('../evidence/types').ServerEvidence[];
   name: string;
   incident_type: string;
   incident_datetime: string;
@@ -170,6 +174,7 @@ export type PODItem = {
 };
 
 export type ProofOfDeliveryDraft = {
+  goods_location?: string;
   device_location?: import('../../shared/device_location').DeviceLocation;
   name: string;
   request_id?: string;
@@ -187,6 +192,7 @@ export type ProofOfDeliveryDraft = {
   notes?: string;
   signature?: string;
   delivery_photo?: string;
+  evidence?: import('../evidence/types').ServerEvidence[];
   rejection_reasons: string[];
   items: PODItem[];
 };

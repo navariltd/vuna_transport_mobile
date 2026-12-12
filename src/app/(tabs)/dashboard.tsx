@@ -1,3 +1,4 @@
+import { SafeScreen } from '../../shared/safe_screen';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -8,12 +9,15 @@ import { StatusBadge, TripProgress, formatDateTime } from '../../features/trips/
 import { searchAssignedTrips } from '../../features/trips/trip_search';
 import type { DeliveryTrip } from '../../features/trips/types';
 import { SyncStatusPill } from '../../offline/components';
+import { useConnectivity } from '../../offline/connectivity';
+import { watchAssignedTrips } from '../../offline/home_refresh';
 import { loadAssignedTrips } from '../../offline/trip_repository';
 import { colors } from '../../shared/theme';
 import { getOnboardingRecord } from '../../storage/onboarding';
 
 export default function DashboardScreen() {
   const router = useRouter();
+  const { isOffline, isResolved } = useConnectivity();
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   const [driverName, setDriverName] = useState('');
   const [message, setMessage] = useState('Your assigned trips will appear here.');
@@ -23,19 +27,20 @@ export default function DashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async (refresh = false) => {
     try {
       const record = await getOnboardingRecord();
       if (!record) return router.replace('/');
-      const loaded = await loadAssignedTrips(record.installationId, record.deviceIdentifier);
+      const loaded = await loadAssignedTrips(record.installationId, record.deviceIdentifier, refresh);
       const result = loaded.data;
       if (result.linked && result.driver) {
         setDriverName(result.driver.full_name);
         setTrips(result.trips || []);
-        setMessage(result.trips?.length ? 'Your assigned delivery work.' : 'Your assigned trips will appear here.');
+        setMessage(result.trips?.length ? '' : 'Your assigned trips will appear here.');
       } else {
         setMessage('Your driver profile is not linked to this account. Please contact your administrator.');
       }
+      return loaded.source;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not load your work profile.');
     } finally {
@@ -44,29 +49,26 @@ export default function DashboardScreen() {
     }
   }, [router]);
 
-  useFocusEffect(useCallback(() => {
-    void loadProfile();
-    const refreshTimer = setInterval(() => void loadProfile(), 30000);
-    return () => clearInterval(refreshTimer);
-  }, [loadProfile]));
+  useFocusEffect(useCallback(() => watchAssignedTrips(loadProfile, isResolved && !isOffline),
+    [loadProfile, isResolved, isOffline]));
 
   const { activeTrips, completedTrips, isSearching } = searchAssignedTrips(trips, searchQuery);
   const resultCount = activeTrips.length + completedTrips.length;
   const completedExpanded = isSearching || showCompleted;
 
   if (!fontsLoaded) return <ActivityIndicator color="#111111" style={styles.loading} />;
-  return <View style={styles.screen}>
+  return <SafeScreen edges={['top', 'right', 'left']} style={styles.screen}>
     <StatusBar style="dark" />
     <ScrollView
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      refreshControl={<RefreshControl colors={["#111111"]} onRefresh={() => { setRefreshing(true); void loadProfile(); }} refreshing={refreshing} tintColor="#111111" />}
+      refreshControl={<RefreshControl colors={["#111111"]} onRefresh={() => { setRefreshing(true); void loadProfile(true); }} refreshing={refreshing} tintColor="#111111" />}
     >
       <View style={styles.pageHeader}><Image source={require('../../../assets/icon.png')} style={styles.logo} /><Text style={styles.pageTitle}>Home</Text><SyncStatusPill /></View>
       {loading ? <DashboardSkeleton /> : <>
       <Text style={styles.greeting}>{driverName ? `Good day, ${driverName}.` : 'Good day.'}</Text>
-      <Text style={styles.subtitle}>{message}</Text>
+      {message ? <Text style={styles.subtitle}>{message}</Text> : null}
       {trips.length ? <>
         <View style={styles.searchBar}>
           <Ionicons accessible={false} color={colors.muted} name="search-outline" size={20} />
@@ -132,7 +134,7 @@ export default function DashboardScreen() {
       </View>}
       </>}
     </ScrollView>
-  </View>;
+  </SafeScreen>;
 }
 
 function DashboardSkeleton() {
@@ -175,7 +177,7 @@ function TripCard({ trip }: { trip: DeliveryTrip }) {
 const styles = StyleSheet.create({
   loading: { backgroundColor: '#F7F7F5', flex: 1 },
   screen: { backgroundColor: '#F7F7F5', flex: 1 },
-  content: { flexGrow: 1, padding: 28, paddingTop: 64 },
+  content: { flexGrow: 1, padding: 28, paddingTop: 16 },
   pageHeader: { alignItems: 'center', flexDirection: 'row', gap: 10 },
   logo: { borderRadius: 7, height: 28, width: 28 },
   pageTitle: { color: '#111111', fontFamily: 'Inter_700Bold', fontSize: 20 },

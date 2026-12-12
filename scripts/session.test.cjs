@@ -33,7 +33,16 @@ function setup() {
   const storage = new Map();
   const replies = [];
   const calls = [];
+  const offline = { network: false, owner: null, locked: 0, revoked: 0, grants: [] };
   const api = loadModule('src/auth/session.ts', {
+    './offline_workspace': {
+      beginOnlineWorkspace: async () => { offline.owner = null; },
+      getUnlockedOfflineWorkspace: async () => offline.owner,
+      isOfflineNetwork: () => offline.network,
+      lockOfflineWorkspace: () => { offline.locked++; offline.owner = null; },
+      revokeOfflineWorkspace: async () => { offline.revoked++; offline.owner = null; },
+      rememberOfflineWorkspace: async (...args) => offline.grants.push(args),
+    },
     'expo-secure-store': {
       getItemAsync: async (key) => storage.get(key) || null,
       setItemAsync: async (key, value) => { storage.set(key, value); },
@@ -45,8 +54,56 @@ function setup() {
     const reply = replies.shift();
     return typeof reply === 'function' ? reply() : reply;
   } });
-  return { api, storage, replies, calls };
+  return { api, storage, replies, calls, offline };
 }
+
+test('a locally unlocked workspace cannot restore a SID or call server APIs', async () => {
+  const f = setup();
+  f.offline.owner = { siteUrl: session.siteUrl, user: session.user };
+  const interruptions = [];
+  f.api.subscribeToSessionInterruption((reason) => interruptions.push(reason));
+  await assert.rejects(f.api.getOfflineWork('installation-one'), /Sign in online/);
+  assert.equal(f.calls.length, 0);
+  assert.equal(await f.api.getSession(), null);
+  assert.deepEqual(interruptions, []);
+});
+
+test('known offline connectivity never sends stored credentials to the server', async () => {
+  const f = setup();
+  f.storage.set(sessionKey, JSON.stringify(session));
+  f.offline.network = true;
+  await assert.rejects(f.api.getDriverProfile('installation-one'), /offline/);
+  assert.equal(f.calls.length, 0);
+});
+
+test('queued requests cannot send the original owner payload through a newer account session', async () => {
+  const f = setup();
+  f.storage.set(sessionKey, JSON.stringify({ ...session, user: 'another-driver' }));
+  await assert.rejects(f.api.callMobileMethod('write_method', { payload: 'original-owner-data' }, 'Failed', undefined, `${session.siteUrl}|${session.user}`), /original account/);
+  assert.equal(f.calls.length, 0);
+});
+
+test('session expiry locks offline access but explicit sign-out revokes it', async () => {
+  const f = setup();
+  f.storage.set(sessionKey, JSON.stringify(session));
+  f.replies.push(response(401, { session_expired: true }));
+  await assert.rejects(f.api.getDriverProfile('installation-one'), /expired/);
+  assert.equal(f.offline.locked, 1);
+  assert.equal(f.offline.revoked, 0);
+  await f.api.clearSession();
+  assert.equal(f.offline.revoked, 1);
+});
+
+test('session expiry preserves an already phone-unlocked workspace without restoring server credentials', async () => {
+  const f = setup();
+  f.storage.set(sessionKey, JSON.stringify(session));
+  f.offline.owner = { siteUrl: session.siteUrl, user: session.user };
+  f.replies.push(response(401, { session_expired: true }));
+  await assert.rejects(f.api.getDriverProfile('installation-one'), /expired/);
+  assert.equal(await f.api.getSession(), null);
+  assert.equal(f.offline.locked, 0);
+  assert.equal(f.offline.owner.user, session.user);
+});
 
 test('changing site clears active and pending credentials only after saved-work checks', async () => {
   const { api, storage } = setup();
@@ -387,16 +444,22 @@ test('an authentication interruption pauses synchronization under its original o
   const { api } = setup();
   const queries = [];
   const updates = [];
-  const operation = { operationId: 'saved-proof', operationType: 'submit_pod', payload: { tripName: 'trip', stopName: 'stop', pod: {} } };
+  const operation = { scope: 'https://example.test|driver@example.test', operationId: 'saved-proof', operationType: 'submit_pod', payload: { tripName: 'trip', stopName: 'stop', pod: {} } };
   const error = new api.MobileAccessError('expired', 'Sign in again');
   const sync = loadModule('src/offline/sync.tsx', {
     react: {},
     '../auth/session': api,
     '../features/trips/api': { prepareProofOfDelivery: async () => { throw error; } },
+    '../features/requests/api': {},
+    './acknowledgement': {},
+    './evidence': {},
+    './evidence_upload': {},
+    './sync_activity': { beginSyncActivity: () => () => {} },
+    '../auth/offline_workspace': {},
     './connectivity': {}, './files': {}, './trip_repository': {},
     './cache': { getOfflineScope: async () => 'https://example.test|driver@example.test' },
     './database': { getOfflineDatabase: async () => ({ runAsync: async (...args) => queries.push(args) }) },
-    './outbox': { getOfflineOperation: async () => operation, updateOfflineOperation: async (...args) => updates.push(args) },
+    './outbox': { getEarlierTripOperation: async () => null, getOfflineOperation: async () => operation, updateOfflineOperation: async (...args) => updates.push(args) },
   });
   await assert.rejects(sync.synchronizeOfflineOperation(operation.operationId), (actual) => actual === error);
   assert.equal(updates[0][1].status, 'Syncing');

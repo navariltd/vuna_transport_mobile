@@ -1,3 +1,5 @@
+import { SafeScreen } from '../../shared/safe_screen';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { useFocusEffect } from 'expo-router';
@@ -53,7 +55,7 @@ export default function RequestsScreen({ tripName }: { tripName?: string }) {
 
   if (!fontsLoaded) return <ActivityIndicator color={colors.ink} style={styles.loading} />;
 
-  return <View style={styles.screen}>
+  return <SafeScreen edges={tripName ? ['top', 'right', 'bottom', 'left'] : ['top', 'right', 'left']} style={styles.screen}>
     <StatusBar style="dark" />
     <ScrollView
       contentContainerStyle={styles.content}
@@ -84,7 +86,7 @@ export default function RequestsScreen({ tripName }: { tripName?: string }) {
       onClose={() => setSelectedRequest(null)}
       request={selectedRequest}
     />
-  </View>;
+  </SafeScreen>;
 }
 
 function RequestCard({ request, onPress }: { request: MobileRequestHistoryItem; onPress: () => void }) {
@@ -125,6 +127,7 @@ function RequestDetailsDialog({
 }) {
   const expenseClaim = request?.doctype === 'Expense Claim';
   return <Modal animationType="slide" onRequestClose={onClose} transparent visible={Boolean(request)}>
+    <SafeAreaProvider><SafeScreen>
     <Pressable onPress={onClose} style={styles.modalBackdrop}>
       <Pressable onPress={(event) => event.stopPropagation()} style={styles.sheet}>
         <View style={styles.sheetHandle} />
@@ -163,6 +166,7 @@ function RequestDetailsDialog({
             </ScrollView> : null}
       </Pressable>
     </Pressable>
+    </SafeScreen></SafeAreaProvider>
   </Modal>;
 }
 
@@ -206,7 +210,7 @@ function formatAmount(value?: number) {
 const styles = StyleSheet.create({
   loading: { backgroundColor: colors.background, flex: 1 },
   screen: { backgroundColor: colors.background, flex: 1 },
-  content: { flexGrow: 1, padding: 28, paddingBottom: 48, paddingTop: 64 },
+  content: { flexGrow: 1, padding: 28, paddingBottom: 48, paddingTop: 16 },
   pageHeader: { alignItems: 'center', flexDirection: 'row', gap: 10 },
   logo: { borderRadius: 7, height: 28, width: 28 },
   pageTitle: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 20 },

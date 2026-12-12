@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { beginOnlineWorkspace, getUnlockedOfflineWorkspace, isOfflineNetwork, lockOfflineWorkspace, rememberOfflineWorkspace, revokeOfflineWorkspace } from './offline_workspace';
 
 const SESSION_KEY = 'vuna_transport_mobile_session';
 const PENDING_SESSION_KEY = 'vuna_transport_mobile_pending_session';
@@ -88,6 +89,7 @@ export function isConnectivityFailure(error: unknown) {
 }
 
 export type MobileSession = {
+  serverUser?: string;
   siteUrl: string;
   sid: string;
   user: string;
@@ -102,6 +104,7 @@ export async function getSession() {
 export async function clearSession() {
   signInGeneration += 1;
   await mutateSession(async () => {
+    await revokeOfflineWorkspace();
     await Promise.all([SecureStore.deleteItemAsync(SESSION_KEY), SecureStore.deleteItemAsync(PENDING_SESSION_KEY)]);
     notifySessionChanged(null);
   });
@@ -116,6 +119,7 @@ export async function clearSessionForSiteChange(siteUrl: string, checkSavedWork:
     // This also works at login after session expiry, without needing an active
     // account scope. Failed checks must leave credentials and setup untouched.
     await checkSavedWork();
+    await revokeOfflineWorkspace();
     signInGeneration += 1;
     await Promise.all([SecureStore.deleteItemAsync(SESSION_KEY), SecureStore.deleteItemAsync(PENDING_SESSION_KEY)]);
     notifySessionChanged(null);
@@ -135,6 +139,11 @@ async function interruptSession(session: MobileSession, reason: SessionInterrupt
     // A late response from an older login must not sign out a newer session.
     const matches = (candidate: MobileSession | null) => sameSession(candidate, session);
     if (!matches(current) && !matches(pending)) return;
+    if (reason === 'device') await revokeOfflineWorkspace();
+    else {
+      const workspace = await getUnlockedOfflineWorkspace();
+      if (!workspace || workspace.siteUrl !== session.siteUrl || workspace.user !== session.user) lockOfflineWorkspace();
+    }
     if (reason === 'device') await SecureStore.setItemAsync(PENDING_SESSION_KEY, JSON.stringify(session));
     else await SecureStore.deleteItemAsync(PENDING_SESSION_KEY);
     await SecureStore.deleteItemAsync(SESSION_KEY);
@@ -220,10 +229,13 @@ export async function getAssignedTrips(installationId: string, deviceIdentifier?
 }
 
 export async function getOfflineWork(installationId: string, deviceIdentifier?: string | null) {
-	return callMobileMethod('vuna_transport.api.get_mobile_offline_work', {
+	const owner = await getSession();
+	const result = await callMobileMethod('vuna_transport.api.get_mobile_offline_work', {
 		installation_id: installationId,
 		device_identifier: deviceIdentifier,
 	}, 'Could not refresh offline work.');
+	if (owner && result?.offline_access) await rememberOfflineWorkspace(owner, result.offline_access, async () => sameSession(await getSession(), owner));
+	return result;
 }
 
 export async function callMobileMethod(
@@ -231,9 +243,15 @@ export async function callMobileMethod(
 	args: Record<string, unknown>,
 	fallback: string,
 	timeoutMs = DEFAULT_REQUEST_TIMEOUT,
+	expectedOwner?: string,
 ) {
+  if (isOfflineNetwork()) throw new MobileRequestError('You are offline. Saved work will synchronize after reconnecting and signing in.', 'network');
   const session = await getSession();
+  if (expectedOwner && (!session || `${session.siteUrl}|${session.user}` !== expectedOwner)) {
+    throw new MobileAccessError('expired', 'This saved work belongs to another account or site. Sign in to its original account to synchronize.');
+  }
   if (!session) {
+    if (await getUnlockedOfflineWorkspace()) throw new MobileRequestError('Sign in online to synchronize your saved work. You can continue recording downloaded work.', 'network');
     const reason = await getPendingSession() ? 'device' : 'expired';
     for (const listener of sessionListeners) listener(reason);
     throw new MobileAccessError(reason, reason === 'device' ? 'Please check device access again.' : 'Your session has expired. Please sign in again.');
@@ -280,15 +298,17 @@ export async function loginAndRegisterDevice(siteUrl: string, username: string, 
   if (!bootstrapResponse.ok || bootstrapPayload.exc) throw new Error(getServerMessage(bootstrapPayload, 'Device registration failed.'));
 
   const result = bootstrapPayload.message;
-  const session: MobileSession = { siteUrl, sid, user: username, mapConfig: normalizeMobileMapConfiguration(result?.map_config) || undefined };
+  const session: MobileSession = { siteUrl, sid, user: username, serverUser: result?.device?.user || undefined, mapConfig: normalizeMobileMapConfiguration(result?.map_config) || undefined };
   return mutateSession(async () => {
     if (generation !== signInGeneration) throw new MobileAccessError('expired', 'Your sign-in changed. Please try again.');
     if (!result?.allowed) {
+      await revokeOfflineWorkspace();
       await SecureStore.deleteItemAsync(SESSION_KEY);
       await SecureStore.setItemAsync(PENDING_SESSION_KEY, JSON.stringify(session));
       notifySessionChanged(null);
       return { allowed: false, message: result?.message || 'This device is not allowed.' };
     }
+    await beginOnlineWorkspace(session);
     await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
     await SecureStore.deleteItemAsync(PENDING_SESSION_KEY);
     notifySessionChanged(session);
