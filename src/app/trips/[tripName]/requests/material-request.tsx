@@ -26,7 +26,6 @@ export default function MaterialRequestScreen() {
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   const [setup, setSetup] = useState<MobileRequestSetup | null>(null);
   const [purposes, setPurposes] = useState<('Purchase' | 'Material Issue')[]>([]);
-  const [choicesIncomplete, setChoicesIncomplete] = useState(false);
   const [offlineAllowed, setOfflineAllowed] = useState(false);
   const [purpose, setPurpose] = useState<'Purchase' | 'Material Issue'>('Purchase');
   const [warehouse, setWarehouse] = useState('');
@@ -47,9 +46,8 @@ export default function MaterialRequestScreen() {
       setError('');
       const pending = operationId ? await reviewDriverAction(operationId, 'create_material_request', tripName) : await pendingDriverAction('create_material_request', tripName);
       if (pending) { setCreated(pending); return; }
-      const { setup: requestSetup, items: initialItems, policy, incomplete } = await loadDriverMaterialOptions(tripName);
+      const { setup: requestSetup, items: initialItems, policy } = await loadDriverMaterialOptions(tripName);
       setPurposes(policy.purposes);
-      setChoicesIncomplete(incomplete);
       setOfflineAllowed(policy.offline_allowed);
       setSetup(requestSetup);
       setAvailableItems(initialItems);
@@ -130,7 +128,7 @@ export default function MaterialRequestScreen() {
     <StatusBar style="dark" />
     {created ? <DriverActionResult saved={created} /> : !operationId && setup?.permissions.material_request && offlineAllowed ? <>
       <Text style={requestStyles.intro}>Request stock or purchasing support for this trip. Save on this device first; sync sends it for review.</Text>
-      <Text style={requestStyles.intro}>{DRIVER_CHOICES_NOTE}{choicesIncomplete ? " Only a subset of choices was downloaded; some items or warehouses are unavailable." : ""}</Text>
+      <Text style={requestStyles.intro}>{DRIVER_CHOICES_NOTE}</Text>
       <Text style={requestStyles.label}>Purpose</Text>
       <OptionList
         onSelect={(value) => { setPurpose(value as 'Purchase' | 'Material Issue'); setFieldErrors({}); if (value === 'Purchase') setWarehouse(''); }}

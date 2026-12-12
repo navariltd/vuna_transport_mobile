@@ -104,6 +104,13 @@ test('incomplete or absent offline data never produces a green Synced label', ()
   assert.equal(syncStatus({ ...complete, pendingCount: 2, downloadComplete: false }).label, '2 pending');
 });
 
+test('failed additional options have their own warning rather than claiming missing deliveries', () => {
+  assert.equal(syncStatus({ ...complete, actionIssueCount: 1 }).label, 'Check options');
+  assert.equal(syncStatus({ ...complete, actionIssueCount: 1 }).tone, 'warning');
+  assert.equal(syncStatus({ ...complete, actionIssueCount: 1, downloadComplete: false }).label, 'Incomplete');
+  assert.equal(syncStatus({ ...complete, actionIssueCount: 0 }).label, 'Synced');
+});
+
 test('expired sign-in, storage failures and unresolved connectivity cannot claim success', () => {
   assert.equal(syncStatus({ ...complete, hasSession: false }).label, 'Sign in');
   assert.equal(syncStatus({ ...complete, readFailed: true }).label, 'Check sync');

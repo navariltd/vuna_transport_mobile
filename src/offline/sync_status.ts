@@ -7,6 +7,7 @@ type SyncStatusInput = {
   readFailed?: boolean;
   isDownloading?: boolean;
   isSyncing?: boolean;
+  actionIssueCount?: number;
 };
 
 export function syncStatus(input: SyncStatusInput) {
@@ -20,5 +21,6 @@ export function syncStatus(input: SyncStatusInput) {
   if (input.pendingCount > 0) return { label: `${input.pendingCount} pending`, tone: 'neutral', icon: 'sync-outline' } as const;
   if (input.downloadComplete === false) return { label: 'Incomplete', tone: 'warning', icon: 'cloud-download-outline' } as const;
   if (input.downloadComplete === null) return { label: 'Not downloaded', tone: 'warning', icon: 'cloud-download-outline' } as const;
+  if (input.actionIssueCount) return { label: 'Check options', tone: 'warning', icon: 'alert-circle-outline' } as const;
   return { label: 'Synced', tone: 'success', icon: 'cloud-done-outline' } as const;
 }

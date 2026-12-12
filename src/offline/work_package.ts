@@ -17,6 +17,8 @@ export type OfflinePackageStatus = {
   data_complete: boolean;
   document_count: number;
   issues: { reference: string; message: string }[];
+  action_issues?: { reference: string; message: string }[];
+  action_notes?: { reference: string; message: string }[];
 };
 
 export function isCustomerProofSnapshot(value: unknown): value is ProofOfDeliveryDraft {
@@ -46,11 +48,17 @@ export function customerProofTemplate(details: DeliveryNoteDetails, rejectionRea
 /** Warm read-only proof templates, not ERPNext draft documents or stock entries. */
 export async function downloadTripPackage(manifest: OfflineManifest, expectedScope: string | null) {
   const issues: { reference: string; message: string }[] = (manifest.download_warnings || []).map((message) => ({ reference: 'download-limit', message }));
-  const jobs: { reference: string; run: () => Promise<void> }[] = [];
+  const actionIssues: { reference: string; message: string }[] = [];
+  const actionNotes: { reference: string; message: string }[] = [];
+  const jobs: { reference: string; action?: boolean; run: () => Promise<void> }[] = [];
   const activeTrips = (manifest.assigned.trips || []).filter((trip) => !['Completed', 'Cancelled'].includes(trip.status));
   for (const trip of activeTrips) jobs.push({
     reference: `driver-options:${trip.name}`,
-    run: () => downloadDriverActionOptions(trip.name, expectedScope),
+    action: true,
+    run: async () => {
+      const notes = await downloadDriverActionOptions(trip.name, expectedScope);
+      for (const message of notes || []) actionNotes.push({ reference: trip.name, message });
+    },
   });
   const expectedNotes = new Set(activeTrips.flatMap((trip) => trip.stops.filter((stop) => stop.delivery_note).map((stop) => `${trip.name}:${stop.name}`)));
   for (const details of manifest.delivery_notes) {
@@ -90,14 +98,17 @@ export async function downloadTripPackage(manifest: OfflineManifest, expectedSco
       try { await job.run(); }
       catch (error) {
         if (error instanceof MobileAccessError || await getOfflineScope() !== expectedScope) throw error;
-        issues.push({ reference: job.reference, message: error instanceof Error ? error.message : 'This task could not be downloaded.' });
+        (job.action ? actionIssues : issues).push({ reference: job.reference, message: error instanceof Error ? error.message : 'This task could not be downloaded.' });
       }
     }
   };
   const results = await Promise.allSettled(Array.from({ length: Math.min(3, jobs.length) }, worker));
   const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
   if (failed) throw failed.reason;
-  const result = { downloaded_at: new Date().toISOString(), data_complete: issues.length === 0, document_count: jobs.length, issues };
+  const result = {
+    downloaded_at: new Date().toISOString(), data_complete: issues.length === 0,
+    document_count: jobs.length, issues, action_issues: actionIssues, action_notes: actionNotes,
+  };
   await setCachedValue('trip-package', 'current', result, expectedScope);
   return result;
 }

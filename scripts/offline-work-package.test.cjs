@@ -54,3 +54,38 @@ test('server download-limit warnings prevent a false complete-package claim', as
   assert.equal(result.data_complete, false);
   assert.equal(result.issues[0].reference, 'download-limit');
 });
+
+test('a successful restricted catalogue is informational, not a failed delivery download', async () => {
+  const f = fixture();
+  f.deps['./driver_request_repository'].downloadDriverActionOptions = async () => ['Only approved items were downloaded.'];
+  const result = await f.exports.downloadTripPackage(f.manifest, 'site|driver');
+  assert.equal(result.data_complete, true);
+  assert.equal(result.issues.length, 0);
+  assert.equal(result.action_issues.length, 0);
+  assert.equal(result.action_notes[0].message, 'Only approved items were downloaded.');
+  assert.ok(f.cache.has('proof-of-delivery:TRIP:STOP'));
+});
+
+test('failed additional options remain visible without marking successful deliveries incomplete', async () => {
+  const f = fixture();
+  f.deps['./driver_request_repository'].downloadDriverActionOptions = async () => { throw Error('Request setup unavailable'); };
+  const result = await f.exports.downloadTripPackage(f.manifest, 'site|driver');
+  assert.equal(result.data_complete, true);
+  assert.equal(result.issues.length, 0);
+  assert.equal(result.action_issues.length, 1);
+  assert.equal(result.action_issues[0].reference, 'driver-options:TRIP');
+  f.manifest.delivery_notes = [];
+  const missing = await f.exports.downloadTripPackage(f.manifest, 'site|driver');
+  assert.equal(missing.data_complete, false);
+  assert.equal(missing.issues.length, 1);
+  assert.equal(missing.action_issues.length, 1);
+});
+
+test('authentication failures are never downgraded to optional download warnings', async () => {
+  const f = fixture();
+  f.deps['./driver_request_repository'].downloadDriverActionOptions = async () => {
+    throw new f.deps['../auth/session'].MobileAccessError('Please sign in again');
+  };
+  await assert.rejects(f.exports.downloadTripPackage(f.manifest, 'site|driver'), /sign in again/);
+  assert.equal(f.cache.has('trip-package:current'), false);
+});

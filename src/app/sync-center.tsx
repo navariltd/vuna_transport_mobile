@@ -61,6 +61,7 @@ export default function SyncCenterScreen() {
   const outstanding = counts.Pending + counts.Syncing + counts.Failed + counts['Needs Attention'];
   const automaticallyRetryable = counts.Pending + counts.Failed;
   const downloadIssues = Array.isArray(download?.issues) ? download.issues : [];
+  const actionIssues = Array.isArray(download?.action_issues) ? download.action_issues : [];
 
   const syncAll = async () => {
     if (isOffline) return Alert.alert('You are offline', 'Connect to the internet before synchronizing.');
@@ -122,11 +123,20 @@ export default function SyncCenterScreen() {
             {downloadIssues.length > 5 ? <Text style={styles.connectionMessage}>And {downloadIssues.length - 5} more.</Text> : null}
           </View>
         </View> : null}
+        {actionIssues.length > 0 ? <View style={[styles.connection, styles.connectionOffline]}>
+          <Ionicons color={colors.warning} name="information-circle-outline" size={20} />
+          <View style={styles.connectionCopy}>
+            <Text style={styles.connectionTitle}>Additional offline options unavailable</Text>
+            <Text style={styles.connectionMessage}>Some incident or request options could not download. Refresh Home online to retry.</Text>
+            {actionIssues.slice(0, 5).map((issue, index) => <Text key={`${issue.reference}:${index}`} style={styles.connectionMessage}>{issue.reference}: {issue.message}</Text>)}
+            {actionIssues.length > 5 ? <Text style={styles.connectionMessage}>And {actionIssues.length - 5} more.</Text> : null}
+          </View>
+        </View> : null}
         <View style={[styles.connection, isOffline ? styles.connectionOffline : styles.connectionOnline]}>
           <Ionicons color={isOffline ? colors.warning : colors.success} name={isOffline ? 'cloud-offline-outline' : 'cloud-done-outline'} size={20} />
           <View style={styles.connectionCopy}>
             <Text style={styles.connectionTitle}>{isOffline ? 'Offline' : 'Connected'}</Text>
-            <Text style={styles.connectionMessage}>{isOffline ? 'Saved work will remain on this device.' : outstanding ? `${outstanding} item${outstanding === 1 ? '' : 's'} waiting to synchronize.` : 'All saved work is synchronized.'}</Text>
+            <Text style={styles.connectionMessage}>{isOffline ? 'Saved work will remain on this device.' : outstanding ? `${outstanding} item${outstanding === 1 ? '' : 's'} waiting to synchronize.` : 'No saved submissions are waiting to upload.'}</Text>
           </View>
         </View>
 

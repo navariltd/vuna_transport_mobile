@@ -11,8 +11,10 @@ MDCU additionally intersects material choices with the existing nl_vms configure
 MDCU fuel choices use the existing bounded empty-string search and remain explicitly partial.
 No screen performs arbitrary server item searches or accepts free-text item codes.
 
-A usable partial download is cached, then throws `IncompleteDriverActionOptionsError` for the existing work-package issue collector.
-This intentionally prevents `data_complete: true` while choices are partial. It does not discard downloaded choices.
+A usable restricted/partial download is cached and returns informational notes; it does not make delivery data incomplete.
+The work package stores these as `action_notes`. Actual incident/request-option download failures are stored separately
+as `action_issues` and show `Check options`; delivery, stop and proof failures still make `data_complete: false`.
+Authorization, catalogue bounds and posting validation remain unchanged. Authentication/owner changes still abort the download.
 
 `saveDriverAction(type, tripName, payload, photo?)` first reuses the scoped active operation for that action/trip.
 Otherwise it validates downloaded choices, records time/GPS, durably copies any photo, enqueues, then calls `synchronizeOfflineOperation`.
