@@ -11,6 +11,7 @@ import { nextStopAction, stopActions, stopActionPath, taskActionLabel, taskFinis
 import { loadStopWork } from './task_repository';
 import { loadTransportProof } from '../../offline/transport_proof_repository';
 import { colors } from '../../shared/theme';
+import { StopProofLink } from '../proof-of-delivery/stop_proof_link';
 
 export default function TransportTaskScreen() {
   const router = useRouter();
@@ -78,6 +79,7 @@ export default function TransportTaskScreen() {
         </View>)}</View>
       </Section>
       {recorded ? <View style={styles.success}><Text style={styles.cardTitle}>Handover recorded</Text><Text style={styles.muted}>{proof?.name || completed || 'Submitted confirmation'}</Text>{proof?.received_by ? <Text style={styles.body}>{pickup ? 'Released by' : 'Received by'}: {proof.received_by}</Text> : null}{proof?.delivery_datetime ? <Text style={styles.muted}>{formatDateTime(proof.delivery_datetime)}</Text> : null}{proof?.remarks ? <Text style={styles.body}>{proof.remarks}</Text> : null}</View> : null}
+      <StopProofLink tripName={tripName} stopName={stopName} taskName={taskName} serverName={actualProof ? proof.name : undefined} />
       {work.stop.unplanned_pickups_enabled || Boolean(work.stop.unplanned_collection_count) ? <Pressable style={[styles.outline, { marginTop: 24 }]} onPress={() => router.push(`/trips/${encodeURIComponent(tripName)}/collections/${encodeURIComponent(stopName)}` as never)}><Text style={styles.outlineText}>{work.stop.unplanned_pickups_enabled ? 'Unplanned collections' : 'Collection history'}</Text></Pressable> : null}
     </ScrollView>
     <View style={styles.footer}>

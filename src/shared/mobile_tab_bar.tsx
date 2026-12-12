@@ -6,7 +6,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 export function MobileTabBar() {
   const pathname = usePathname();
   const homeActive = pathname === '/dashboard';
-  const proofsActive = pathname === '/proofs' || pathname.startsWith('/proofs/');
   const profileActive = pathname === '/profile';
 
   return (
@@ -14,10 +13,6 @@ export function MobileTabBar() {
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: homeActive }} onPress={() => router.navigate('/dashboard')} style={styles.tab}>
         <Ionicons color={homeActive ? '#111111' : '#8A8A84'} name={homeActive ? 'home' : 'home-outline'} size={21} />
         <Text style={[styles.label, homeActive && styles.active]}>Home</Text>
-      </Pressable>
-      <Pressable accessibilityRole="tab" accessibilityState={{ selected: proofsActive }} onPress={() => router.navigate('/proofs')} style={styles.tab}>
-        <Ionicons color={proofsActive ? '#111111' : '#8A8A84'} name={proofsActive ? 'document-text' : 'document-text-outline'} size={21} />
-        <Text style={[styles.label, proofsActive && styles.active]}>Proofs</Text>
       </Pressable>
       <Pressable accessibilityRole="tab" accessibilityState={{ selected: profileActive }} onPress={() => router.navigate('/profile')} style={styles.tab}>
         <Ionicons color={profileActive ? '#111111' : '#8A8A84'} name={profileActive ? 'person' : 'person-outline'} size={21} />

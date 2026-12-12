@@ -13,6 +13,7 @@ import type { DeliveryNoteDetails } from '../../../../../features/trips/types';
 import { loadDeliveryNoteDetails } from '../../../../../offline/trip_repository';
 import { colors, radius, spacing } from '../../../../../shared/theme';
 import { useStopNavigation } from '../../../../../features/trips/use_stop_navigation';
+import { StopProofLink } from '../../../../../features/proof-of-delivery/stop_proof_link';
 
 export default function DeliveryNoteScreen() {
   const router = useRouter();
@@ -109,6 +110,7 @@ export default function DeliveryNoteScreen() {
           </View>
         </Section> : null}
         {awaitingSync ? <View style={styles.pendingCard}><Ionicons color={colors.warning} name="cloud-upload-outline" size={24} /><View style={styles.completedCopy}><Text style={styles.pendingTitle}>Delivery saved</Text><Text style={styles.pendingText}>Awaiting synchronization</Text></View></View> : null}
+        <StopProofLink tripName={tripName} stopName={stopName} serverName={submittedPod?.name || (stop.proof_of_delivery?.docstatus === 1 ? stop.proof_of_delivery.name : undefined)} />
         {!deliveryRecorded && stop.requires_trip_start ? <View style={styles.startNotice}><Ionicons color={colors.muted} name="information-circle-outline" size={20} /><Text style={styles.startNoticeText}>Start the Delivery Trip before recording arrival at this stop.</Text></View> : null}
       </ScrollView>
       {!deliveryRecorded && canCompleteDelivery ? <View style={styles.footer}>

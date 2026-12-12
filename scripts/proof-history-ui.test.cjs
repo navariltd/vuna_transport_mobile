@@ -86,17 +86,47 @@ test('Needs Attention only links Sync Center; acknowledgement does not claim ser
   assert.equal(tree.some((n) => /uploaded|sent|submitted successfully/i.test(String(n.props.children))), false);
 });
 
-test('Proofs tab is between Home and Profile with selected state and navigation', () => {
+test('main navigation has only Home and Profile, not a separate proof workflow', () => {
   const routes = [];
   const model = load('src/shared/mobile_tab_bar.tsx', {
-    'expo-router': { router: { navigate: (route) => routes.push(route) }, usePathname: () => '/proofs' },
+    'expo-router': { router: { navigate: (route) => routes.push(route) }, usePathname: () => '/profile' },
     '@expo/vector-icons': { Ionicons: 'Icon' }, 'react-native': native,
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'react/jsx-runtime': { jsx, jsxs: jsx },
   });
   const tree = nodes(model.MobileTabBar()), tabs = tree.filter((n) => n.type === 'Pressable');
-  assert.deepEqual(tree.filter((n) => n.type === 'Text').map((n) => n.props.children), ['Home', 'Proofs', 'Profile']);
+  assert.deepEqual(tree.filter((n) => n.type === 'Text').map((n) => n.props.children), ['Home', 'Profile']);
   assert.equal(tabs[1].props.accessibilityState.selected, true);
-  tabs[1].props.onPress(); assert.deepEqual(routes, ['/proofs']);
+  tabs[1].props.onPress(); assert.deepEqual(routes, ['/profile']);
+});
+
+test('stop proof review isolates delivery, pickup, trip and stop; pending proof wins over server fallback', () => {
+  let key;
+  const routes = [];
+  const model = load('src/features/proof-of-delivery/stop_proof_link.tsx', {
+    react: { useCallback: (fn) => fn },
+    'expo-router': { router: { push: (route) => routes.push(route) } },
+    'react-native': native,
+    '../../offline/proof_history_repository': {},
+    '../../shared/theme': { colors: {} },
+    './history_components': { proofRoute: (value) => '/proofs/' + encodeURIComponent(value) },
+    './use_proof_history': { useProofHistory: () => ({ data: key }) },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+  });
+  const proofs = [
+    { key: 'wrong-trip', tripName: 'OTHER', stopName: 'STOP' },
+    { key: 'wrong-stop', tripName: 'TRIP', stopName: 'OTHER' },
+    { key: 'pickup', tripName: 'TRIP', stopName: 'STOP', taskName: 'PICKUP' },
+    { key: 'operation:local', tripName: 'TRIP', stopName: 'STOP' },
+  ];
+  assert.equal(model.stopProofKey(proofs, 'TRIP', 'STOP', undefined, 'POD'), 'operation:local');
+  assert.equal(model.stopProofKey(proofs, 'TRIP', 'STOP', 'PICKUP'), 'pickup');
+  assert.equal(model.stopProofKey(proofs, 'TRIP', 'STOP', 'MISSING'), undefined);
+  assert.equal(model.stopProofKey([], 'TRIP', 'STOP', undefined, 'POD'), 'server:POD');
+  assert.equal(model.StopProofLink({ tripName: 'TRIP', stopName: 'STOP' }), null);
+  key = 'operation:local';
+  const tree = nodes(model.StopProofLink({ tripName: 'TRIP', stopName: 'STOP' }));
+  tree.find((node) => node.type === 'Pressable').props.onPress();
+  assert.deepEqual(routes, ['/proofs/operation%3Alocal']);
 });
 
 function historyHarness({ offline = false, loader } = {}) {
