@@ -212,179 +212,192 @@ export default function LoginScreen() {
               style={styles.logo}
             />
             <Text accessibilityRole="header" style={styles.title}>
-              {blocked ? 'Device approval needed' : 'Sign in'}
+              {blocked ? 'Device approval needed' : 'Welcome back'}
             </Text>
             <Text style={styles.subtitle}>
               {blocked
                 ? 'Ask your administrator to approve this device.'
-                : 'Continue to Vuna Transport.'}
+                : 'Sign in to your Vuna Transport workspace.'}
             </Text>
-            {!blocked ? (
-              <>
-                <View style={styles.fields}>
-                  <View style={styles.field}>
-                    <Text style={styles.label}>Email, phone, or username</Text>
-                    <TextInput
-                      accessibilityLabel="Email, phone, or username"
-                      autoCapitalize="none"
-                      autoComplete="username"
-                      autoCorrect={false}
-                      editable={!loading}
-                      onBlur={() => setFocusedField(null)}
-                      onFocus={() => setFocusedField('username')}
-                      onChangeText={setUsername}
-                      onSubmitEditing={() => passwordInput.current?.focus()}
-                      placeholder="Enter your sign-in ID"
-                      placeholderTextColor={loginColors.muted}
-                      returnKeyType="next"
-                      selectionColor={loginColors.primary}
-                      style={[
-                        styles.input,
-                        focusedField === 'username' && styles.focused,
-                        usernameHasError && styles.invalid,
-                      ]}
-                      submitBehavior="submit"
-                      value={username}
-                    />
-                    {usernameHasError ? (
-                      <Text accessibilityRole="alert" style={styles.fieldError}>
-                        Enter your sign-in ID.
+            <View style={styles.formCard}>
+              {!blocked ? <Text style={styles.formTitle}>Sign in</Text> : null}
+              {!blocked ? (
+                <>
+                  <View style={styles.fields}>
+                    <View style={styles.field}>
+                      <Text style={styles.label}>
+                        Email, phone, or username
                       </Text>
-                    ) : null}
-                  </View>
-                  <View style={styles.field}>
-                    <Text style={styles.label}>Password</Text>
-                    <View
-                      style={[
-                        styles.passwordField,
-                        focusedField === 'password' && styles.focused,
-                        passwordHasError && styles.invalid,
-                      ]}
-                    >
                       <TextInput
-                        ref={(input) => {
-                          passwordInput.current = input;
-                        }}
-                        accessibilityLabel="Password"
+                        accessibilityLabel="Email, phone, or username"
                         autoCapitalize="none"
-                        autoComplete="current-password"
+                        autoComplete="username"
                         autoCorrect={false}
                         editable={!loading}
                         onBlur={() => setFocusedField(null)}
-                        onFocus={() => setFocusedField('password')}
-                        onChangeText={setPassword}
-                        onSubmitEditing={() => {
-                          void signIn();
-                        }}
-                        placeholder="Enter your password"
+                        onFocus={() => setFocusedField('username')}
+                        onChangeText={setUsername}
+                        onSubmitEditing={() => passwordInput.current?.focus()}
+                        placeholder="Enter your sign-in ID"
                         placeholderTextColor={loginColors.muted}
-                        returnKeyType="done"
+                        returnKeyType="next"
                         selectionColor={loginColors.primary}
-                        secureTextEntry={!showPassword}
-                        style={styles.passwordInput}
-                        value={password}
+                        style={[
+                          styles.input,
+                          focusedField === 'username' && styles.focused,
+                          usernameHasError && styles.invalid,
+                        ]}
+                        submitBehavior="submit"
+                        value={username}
                       />
-                      <Pressable
-                        accessibilityLabel={
-                          showPassword ? 'Hide password' : 'Show password'
-                        }
-                        accessibilityRole="button"
-                        hitSlop={10}
-                        onPress={() => setShowPassword((visible) => !visible)}
-                        style={styles.passwordToggle}
-                      >
-                        <Ionicons
-                          color={loginColors.muted}
-                          name={
-                            showPassword ? 'eye-off-outline' : 'eye-outline'
-                          }
-                          size={21}
-                        />
-                      </Pressable>
+                      {usernameHasError ? (
+                        <Text
+                          accessibilityRole="alert"
+                          style={styles.fieldError}
+                        >
+                          Enter your sign-in ID.
+                        </Text>
+                      ) : null}
                     </View>
-                    {passwordHasError ? (
-                      <Text accessibilityRole="alert" style={styles.fieldError}>
-                        Enter your password.
-                      </Text>
-                    ) : null}
+                    <View style={styles.field}>
+                      <Text style={styles.label}>Password</Text>
+                      <View
+                        style={[
+                          styles.passwordField,
+                          focusedField === 'password' && styles.focused,
+                          passwordHasError && styles.invalid,
+                        ]}
+                      >
+                        <TextInput
+                          ref={(input) => {
+                            passwordInput.current = input;
+                          }}
+                          accessibilityLabel="Password"
+                          autoCapitalize="none"
+                          autoComplete="current-password"
+                          autoCorrect={false}
+                          editable={!loading}
+                          onBlur={() => setFocusedField(null)}
+                          onFocus={() => setFocusedField('password')}
+                          onChangeText={setPassword}
+                          onSubmitEditing={() => {
+                            void signIn();
+                          }}
+                          placeholder="Enter your password"
+                          placeholderTextColor={loginColors.muted}
+                          returnKeyType="done"
+                          selectionColor={loginColors.primary}
+                          secureTextEntry={!showPassword}
+                          style={styles.passwordInput}
+                          value={password}
+                        />
+                        <Pressable
+                          accessibilityLabel={
+                            showPassword ? 'Hide password' : 'Show password'
+                          }
+                          accessibilityRole="button"
+                          hitSlop={10}
+                          onPress={() => setShowPassword((visible) => !visible)}
+                          style={styles.passwordToggle}
+                        >
+                          <Ionicons
+                            color={loginColors.muted}
+                            name={
+                              showPassword ? 'eye-off-outline' : 'eye-outline'
+                            }
+                            size={21}
+                          />
+                        </Pressable>
+                      </View>
+                      {passwordHasError ? (
+                        <Text
+                          accessibilityRole="alert"
+                          style={styles.fieldError}
+                        >
+                          Enter your password.
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-                {error ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {error}
-                  </Text>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Sign in"
-                  accessibilityState={{
-                    busy: loading,
-                    disabled: loading || !device.installation_id,
-                  }}
-                  disabled={loading || !device.installation_id}
-                  onPress={signIn}
-                  style={({ pressed }) => [
-                    styles.button,
-                    (loading || !device.installation_id) && styles.disabled,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  {loading ? (
-                    <ActivityIndicator color={loginColors.foreground} />
-                  ) : (
-                    <Text style={styles.buttonText}>Sign in</Text>
-                  )}
-                </Pressable>
-                <OfflineUnlockButton
-                  siteUrl={siteUrl}
-                  disabled={loading}
-                  onUnlocked={() => router.replace('/dashboard')}
-                />
-              </>
-            ) : (
-              <>
-                {error ? (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {error}
-                  </Text>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    busy: loading,
-                    disabled: loading || !device.installation_id,
-                  }}
-                  disabled={loading || !device.installation_id}
-                  onPress={() => {
-                    void checkAccess();
-                  }}
-                  style={[
-                    styles.button,
-                    (loading || !device.installation_id) && styles.disabled,
-                  ]}
-                >
-                  {loading ? (
-                    <ActivityIndicator color={loginColors.foreground} />
-                  ) : (
-                    <Text style={styles.buttonText}>Check again</Text>
-                  )}
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={loading}
-                  onPress={async () => {
-                    await clearSession();
-                    setBlocked(false);
-                    setPassword('');
-                    setError('');
-                    setAttemptedSubmit(false);
-                  }}
-                  style={styles.secondaryButton}
-                >
-                  <Text style={styles.secondaryText}>Use another account</Text>
-                </Pressable>
-              </>
-            )}
+                  {error ? (
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {error}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Sign in"
+                    accessibilityState={{
+                      busy: loading,
+                      disabled: loading || !device.installation_id,
+                    }}
+                    disabled={loading || !device.installation_id}
+                    onPress={signIn}
+                    style={({ pressed }) => [
+                      styles.button,
+                      (loading || !device.installation_id) && styles.disabled,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color={loginColors.foreground} />
+                    ) : (
+                      <Text style={styles.buttonText}>Sign in</Text>
+                    )}
+                  </Pressable>
+                  <OfflineUnlockButton
+                    siteUrl={siteUrl}
+                    disabled={loading}
+                    onUnlocked={() => router.replace('/dashboard')}
+                  />
+                </>
+              ) : (
+                <>
+                  {error ? (
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {error}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      busy: loading,
+                      disabled: loading || !device.installation_id,
+                    }}
+                    disabled={loading || !device.installation_id}
+                    onPress={() => {
+                      void checkAccess();
+                    }}
+                    style={[
+                      styles.button,
+                      (loading || !device.installation_id) && styles.disabled,
+                    ]}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color={loginColors.foreground} />
+                    ) : (
+                      <Text style={styles.buttonText}>Check again</Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={loading}
+                    onPress={async () => {
+                      await clearSession();
+                      setBlocked(false);
+                      setPassword('');
+                      setError('');
+                      setAttemptedSubmit(false);
+                    }}
+                    style={styles.secondaryButton}
+                  >
+                    <Text style={styles.secondaryText}>
+                      Use another account
+                    </Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
           </View>
         </View>
         <View style={styles.footer}>
@@ -405,28 +418,52 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1 },
   main: { flexGrow: 1, justifyContent: 'center', paddingVertical: 24 },
   form: { width: '100%', maxWidth: 440, alignSelf: 'center' },
-  logo: { height: 84, width: 84, marginBottom: 24 },
+  logo: { height: 84, width: 84, borderRadius: 8, marginBottom: 20 },
   footer: { alignItems: 'center', paddingTop: 16 },
   title: {
     color: loginColors.ink,
     fontFamily: 'Inter_600SemiBold',
-    fontSize: 28,
-    lineHeight: 36,
+    fontSize: 26,
+    lineHeight: 30,
   },
   subtitle: {
     color: loginColors.muted,
     fontFamily: 'Inter_400Regular',
-    fontSize: 16,
-    lineHeight: 24,
+    fontSize: 14,
+    lineHeight: 21,
     marginTop: 8,
   },
-  fields: { gap: 20, marginTop: 32 },
-  field: { gap: 8 },
-  label: {
+  formCard: {
+    backgroundColor: loginColors.surface,
+    borderColor: loginColors.cardBorder,
+    borderWidth: 1,
+    borderRadius: 12,
+    marginTop: 40,
+    padding: 20,
+    shadowColor: loginColors.shadow,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+  },
+  formTitle: {
     color: loginColors.ink,
-    fontFamily: 'Inter_500Medium',
-    fontSize: 14,
-    lineHeight: 20,
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 16,
+    lineHeight: 24,
+  },
+  fields: { gap: 24, marginTop: 24 },
+  field: { position: 'relative' },
+  label: {
+    backgroundColor: loginColors.surface,
+    color: loginColors.muted,
+    fontFamily: 'Inter_400Regular',
+    fontSize: 12,
+    lineHeight: 18,
+    left: 12,
+    paddingHorizontal: 4,
+    position: 'absolute',
+    top: -9,
+    zIndex: 1,
   },
   input: {
     backgroundColor: loginColors.surface,
@@ -471,6 +508,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     fontSize: 14,
     lineHeight: 20,
+    marginTop: 8,
   },
   error: {
     backgroundColor: loginColors.dangerSoft,
@@ -479,7 +517,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     fontSize: 14,
     lineHeight: 20,
-    marginTop: 24,
+    marginTop: 20,
     padding: 12,
   },
   button: {
@@ -488,12 +526,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     justifyContent: 'center',
     marginTop: 24,
-    minHeight: 52,
+    minHeight: 48,
   },
   buttonText: {
     color: loginColors.foreground,
     fontFamily: 'Inter_600SemiBold',
-    fontSize: 16,
+    fontSize: 14,
   },
   secondaryButton: {
     alignItems: 'center',
