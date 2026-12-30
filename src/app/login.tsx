@@ -211,16 +211,11 @@ export default function LoginScreen() {
               resizeMode="contain"
               style={styles.logo}
             />
-            <Text accessibilityRole="header" style={styles.title}>
-              {blocked ? 'Device approval needed' : 'Welcome back'}
-            </Text>
-            <Text style={styles.subtitle}>
-              {blocked
-                ? 'Ask your administrator to approve this device.'
-                : 'Sign in to your Vuna Transport workspace.'}
-            </Text>
-            <View style={styles.formCard}>
-              {!blocked ? <Text style={styles.formTitle}>Sign in</Text> : null}
+            {blocked ? <>
+              <Text accessibilityRole="header" style={styles.title}>Device approval needed</Text>
+              <Text style={styles.subtitle}>Ask your administrator to approve this device.</Text>
+            </> : null}
+            <View style={blocked ? styles.approvalActions : undefined}>
               {!blocked ? (
                 <>
                   <View style={styles.fields}>
@@ -230,6 +225,7 @@ export default function LoginScreen() {
                       </Text>
                       <TextInput
                         accessibilityLabel="Email, phone, or username"
+                        autoFocus
                         autoCapitalize="none"
                         autoComplete="username"
                         autoCorrect={false}
@@ -238,8 +234,6 @@ export default function LoginScreen() {
                         onFocus={() => setFocusedField('username')}
                         onChangeText={setUsername}
                         onSubmitEditing={() => passwordInput.current?.focus()}
-                        placeholder="Enter your sign-in ID"
-                        placeholderTextColor={loginColors.muted}
                         returnKeyType="next"
                         selectionColor={loginColors.primary}
                         style={[
@@ -283,8 +277,6 @@ export default function LoginScreen() {
                           onSubmitEditing={() => {
                             void signIn();
                           }}
-                          placeholder="Enter your password"
-                          placeholderTextColor={loginColors.muted}
                           returnKeyType="done"
                           selectionColor={loginColors.primary}
                           secureTextEntry={!showPassword}
@@ -418,7 +410,7 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1 },
   main: { flexGrow: 1, justifyContent: 'center', paddingVertical: 24 },
   form: { width: '100%', maxWidth: 440, alignSelf: 'center' },
-  logo: { height: 84, width: 84, borderRadius: 8, marginBottom: 20 },
+  logo: { alignSelf: 'center', height: 56, width: 56, borderRadius: 8, marginBottom: 28 },
   footer: { alignItems: 'center', paddingTop: 16 },
   title: {
     color: loginColors.ink,
@@ -433,25 +425,8 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginTop: 8,
   },
-  formCard: {
-    backgroundColor: loginColors.surface,
-    borderColor: loginColors.cardBorder,
-    borderWidth: 1,
-    borderRadius: 12,
-    marginTop: 40,
-    padding: 20,
-    shadowColor: loginColors.shadow,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-  },
-  formTitle: {
-    color: loginColors.ink,
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 16,
-    lineHeight: 24,
-  },
-  fields: { gap: 24, marginTop: 24 },
+  approvalActions: { marginTop: 24 },
+  fields: { gap: 24 },
   field: { position: 'relative' },
   label: {
     backgroundColor: loginColors.surface,

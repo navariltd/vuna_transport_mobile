@@ -94,9 +94,7 @@ test('Vuna approval stays concise and keeps site switching in the footer', async
   assert.match(screen.text(), /Device approval needed/);
   assert.match(screen.text(), /Ask your administrator to approve this device/);
   assert.doesNotMatch(screen.text(), /Unsynced work stays|previous active phone/);
-  const image = screen.nodes().find(node => node.type === 'Image');
-  assert.equal(image.props.source, 'vuna-logo');
-  assert.equal(image.props.accessibilityLabel, 'Vuna Transport');
+  assert.equal(screen.nodes().find(node => node.type === 'Image').props.source, 'vuna-logo');
   const changeSite = screen.nodes().find(node => node.type === 'ChangeSite');
   assert.equal(changeSite.props.variant, 'footer');
   assert.equal(changeSite.props.siteUrl, 'https://staging-meru-dairy.m.frappe.cloud/');
@@ -146,6 +144,31 @@ test('sign-in validates credentials and preserves password visibility, keyboard 
   assert.equal(screen.logins[0][3].installation_id, 'INSTALL');
   assert.deepEqual(screen.routes, ['/dashboard']);
   assert.equal(input('Password').props.value, '');
+});
+
+test('sign-in focuses on credentials and preserves the primary action, offline access and site footer', async () => {
+  const screen = await approvalScreen(undefined, { signedOut: true });
+  assert.doesNotMatch(screen.text(), /Welcome back|Sign in to your Vuna Transport workspace/);
+  const logo = screen.nodes().find(node => node.type === 'Image');
+  assert.equal(logo.props.source, 'vuna-logo');
+  assert.equal(logo.props.accessibilityLabel, 'Vuna Transport');
+  assert.equal(logo.props.style.height, 56);
+  const labels = screen.nodes().filter(node => node.type === 'Text' && ['Email, phone, or username', 'Password'].includes(node.props.children));
+  assert.equal(labels.length, 2);
+  for (const label of labels) {
+    assert.equal(label.props.style.position, 'absolute');
+    assert.equal(label.props.style.top, -9);
+    assert.equal(label.props.style.zIndex, 1);
+  }
+  const inputs = screen.nodes().filter(node => node.type === 'TextInput');
+  assert.equal(inputs.length, 2);
+  assert.equal(inputs[0].props.autoFocus, true);
+  assert.equal(inputs[0].props.autoCapitalize, 'none');
+  assert.equal(inputs[1].props.secureTextEntry, true);
+  const signIn = screen.nodes().find(node => node.props.accessibilityLabel === 'Sign in');
+  assert.equal(signIn.props.style({ pressed: false })[0].backgroundColor, '#C54514');
+  assert.ok(screen.nodes().some(node => typeof node.type === 'function' && node.props.siteUrl && node.props.onUnlocked));
+  assert.equal(screen.nodes().find(node => node.type === 'ChangeSite').props.variant, 'footer');
 });
 
 test('a successful login that still needs device approval does not open the workspace', async () => {
