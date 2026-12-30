@@ -92,6 +92,7 @@ test('main navigation has only Home and Profile, not a separate proof workflow',
     'expo-router': { router: { navigate: (route) => routes.push(route) }, usePathname: () => '/profile' },
     '@expo/vector-icons': { Ionicons: 'Icon' }, 'react-native': native,
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'react/jsx-runtime': { jsx, jsxs: jsx },
+    './theme': { colors: {} },
   });
   const tree = nodes(model.MobileTabBar()), tabs = tree.filter((n) => n.type === 'Pressable');
   assert.deepEqual(tree.filter((n) => n.type === 'Text').map((n) => n.props.children), ['Home', 'Profile']);

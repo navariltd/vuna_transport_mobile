@@ -1,5 +1,8 @@
 export const colors = {
+  brand: '#D94C16',
   primary: '#C54514',
+  primarySoft: '#FFF4ED',
+  primaryBorder: '#FDD7C1',
   onPrimary: '#FFFFFF',
   background: '#F7F7F5',
   surface: '#FFFFFF',
