@@ -13,7 +13,7 @@ import { persistEvidencePhotos, removeEvidencePhotos } from './evidence';
 
 export type DriverActionType = 'report_incident' | 'create_material_request';
 export type DriverActionPayload = {
-  server_result?: { evidence?: ServerEvidence[] };
+  server_result?: { doctype?: string; name?: string; status?: string; evidence?: ServerEvidence[] };
   tripName: string;
   occurredAt: string;
   payload: Record<string, unknown>;

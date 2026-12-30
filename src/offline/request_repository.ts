@@ -10,10 +10,12 @@ export function loadMobileRequestHistory(tripName?: string, refresh = false) {
 export function loadMobileRequestDetails(
   doctype: MobileRequestHistoryItem['doctype'],
   name: string,
+  refresh = false,
 ) {
   return readThroughCache<MobileRequestDetail>(
     'mobile-request-details',
     `${doctype}:${name}`,
     () => getMobileRequestDetails(doctype, name),
+    { readWhilePending: refresh },
   );
 }

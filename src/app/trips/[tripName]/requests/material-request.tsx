@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { loadDriverMaterialOptions, pendingDriverAction, reviewDriverAction, saveDriverAction, type SavedDriverAction } from '../../../../offline/driver_request_repository';
-import { DriverActionResult } from '../../../../features/requests/driver_action_result';
+import { MaterialRequestResult } from '../../../../features/requests/material_request_result';
 import { RequestScreen, SubmitButton, requestStyles } from '../../../../features/requests/components';
 import { MaterialItemPicker, type MaterialCart } from '../../../../features/requests/material_item_picker';
 import type { MaterialRequestItemOption, MobileRequestSetup } from '../../../../features/requests/types';
@@ -104,7 +104,7 @@ export default function MaterialRequestScreen() {
     try {
       const scheduleDate = localDate();
       setCreated(await saveDriverAction('create_material_request', tripName, {
-        items: items.map((item) => ({ item_code: item.option.name, qty: Number(item.qty), schedule_date: scheduleDate })),
+        items: items.map((item) => ({ item_code: item.option.name, item_name: item.option.item_name, uom: item.option.stock_uom, qty: Number(item.qty), schedule_date: scheduleDate })),
         purpose: MATERIAL_REQUEST_PURPOSE, remarks,
       }));
     } catch (exception) {
@@ -112,10 +112,12 @@ export default function MaterialRequestScreen() {
     } finally { submitInFlight.current = false; setSubmitting(false); }
   };
 
+  if (created) return <MaterialRequestResult saved={created} tripName={tripName} />;
+
   return <RequestScreen error={error} loading={!fontsLoaded || loading} onRefresh={submitting ? undefined : () => load(true)} title="Material Request"
     footer={!created && !operationId && setup?.permissions.material_request && offlineAllowed ? <SubmitButton label="Submit" pinned loading={submitting} onPress={submit} /> : undefined}>
     <StatusBar style="dark" />
-    {created ? <DriverActionResult saved={created} /> : !operationId && setup?.permissions.material_request && offlineAllowed ? <>
+    {!operationId && setup?.permissions.material_request && offlineAllowed ? <>
       <View style={styles.heading}><Text style={styles.sectionTitle}>Items{items.length ? ` · ${items.length}` : ''}</Text><Pressable accessibilityRole="button" accessibilityLabel="Select request items" disabled={submitting} onPress={openPicker} style={styles.selectItems}><Ionicons name={items.length ? 'create-outline' : 'add'} color={colors.primary} size={18} /><Text style={styles.selectText}>{items.length ? 'Edit items' : 'Select items'}</Text></Pressable></View>
       {items.length ? items.map((item) => <View key={item.option.name} style={styles.summaryRow}>
         <View style={styles.itemCopy}><Text style={styles.itemName}>{item.option.item_name || item.option.name}</Text><Text style={styles.itemCode}>{item.option.name}</Text></View>

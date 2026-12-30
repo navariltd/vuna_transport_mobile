@@ -144,7 +144,7 @@ async function materialRequestForm({ purposes = ['Purchase', 'Material Issue'], 
     ...h.dependencies,
     '../../../../features/requests/material_item_picker': picker,
     '../../../../shared/theme': theme,
-    '../../../../features/requests/driver_action_result': { DriverActionResult: 'DriverActionResult' },
+    '../../../../features/requests/material_request_result': { MaterialRequestResult: 'MaterialRequestResult' },
     '../../../../features/requests/components': {
       RequestScreen: ({ children, error, onRefresh, footer }) => jsx('RequestScreen', { onRefresh, children: [jsx('Text', { children: error }), children, footer] }),
       FieldError: ({ message }) => jsx('Text', { children: message }),
@@ -297,12 +297,109 @@ test('material request preserves an existing queued request instead of replacing
   const pending = { operationId: 'OLD', payload: { purpose: 'Purchase' } };
   const f = await materialRequestForm({ pending });
   const nodes = await f.render();
-  assert.equal(nodes.find(node => node.type === 'DriverActionResult').props.saved, pending);
+  assert.equal(nodes.find(node => node.type === 'MaterialRequestResult').props.saved, pending);
   assert.equal(nodes.some(node => node.type === 'SubmitButton'), false);
   assert.equal(f.saved.length, 0);
   assert.equal(pending.payload.purpose, 'Purchase');
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
+
+async function materialRequestResult(status = 'Completed') {
+  const h = harness();
+  const state = {
+    scope: 'site|driver', callbacks: {}, routes: [], syncing: false,
+    saved: { operationId: 'PRIVATE-OP-ID', status, draft: {
+      tripName: 'TRIP/A', occurredAt: '2026-12-30T11:40:51Z',
+      payload: { items: [{ item_code: 'GLOVES', qty: 2 }], remarks: 'Supplies for tomorrow' },
+      server_result: { doctype: 'Material Request', name: 'MR-0001', status: 'Draft' },
+    } },
+    detail: { name: 'MR-0001', doctype: 'Material Request', status: 'Draft', items: [{ item_code: 'GLOVES', item_name: 'Work gloves', qty: 2, uom: 'Pair' }] },
+  };
+  const { MaterialRequestResult } = load('src/features/requests/material_request_result.tsx', {
+    ...h.dependencies,
+    'expo-router': { router: { replace: value => state.routes.push(value), push: value => state.routes.push(value) } },
+    '../../auth/session': { subscribeToSessionChange: callback => { state.callbacks.session = callback; return () => {}; } },
+    '../../auth/offline_workspace': { subscribeToOfflineWorkspace: callback => { state.callbacks.workspace = callback; return () => {}; } },
+    '../../offline/cache': { getOfflineScope: async () => state.scope },
+    '../../offline/driver_request_repository': {
+      reviewDriverAction: async (id, type, tripName) => { assert.equal(id, 'PRIVATE-OP-ID'); assert.equal(type, 'create_material_request'); assert.equal(tripName, 'TRIP/A'); return state.saved; },
+      loadDriverMaterialOptions: async () => ({ items: [{ name: 'GLOVES', item_name: 'Work gloves', stock_uom: 'Pair' }] }),
+    },
+    '../../offline/request_repository': { loadMobileRequestDetails: async (doctype, name, refresh) => {
+      assert.equal(doctype, 'Material Request'); assert.equal(name, 'MR-0001'); assert.equal(refresh, true);
+      if (state.detailHook) await state.detailHook();
+      return { data: state.detail };
+    } },
+    '../../offline/sync_activity': { getSyncActivity: () => ({ isSyncing: state.syncing }), subscribeToSyncActivity: callback => { state.callbacks.sync = callback; return () => {}; } },
+    '../../shared/theme': theme,
+    '../trips/components': { formatDateTime: () => '30 Dec 2026, 14:40' },
+    './components': { RequestScreen: ({ children, footer, error, onRefresh, title }) => jsx('RequestScreen', { title, onRefresh, children: [jsx('Text', { children: error }), children, footer] }), SubmitButton: 'SubmitButton' },
+  });
+  return { state, render: () => h.render(() => MaterialRequestResult({ saved: state.saved, tripName: 'TRIP/A' })) };
+}
+
+test('submitted request shows real document details without UUIDs, editing or unnecessary sync actions', async () => {
+  const f = await materialRequestResult();
+  const nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'RequestScreen').props.title, 'MR-0001');
+  assert.doesNotMatch(text(nodes), /MR-0001/, 'document number is not duplicated in the content');
+  assert.match(text(nodes), /Read-only/);
+  assert.match(text(nodes), /Requested items/);
+  assert.ok(nodes.some(node => node.type === 'Icon' && node.props.name === 'lock-closed-outline'));
+  assert.match(text(nodes), /Draft/);
+  assert.match(text(nodes), /Work gloves/);
+  assert.match(text(nodes), /Pair/);
+  assert.match(text(nodes), /Supplies for tomorrow/);
+  assert.doesNotMatch(text(nodes), /PRIVATE-OP-ID|T11:40|Synced|Sync Center|incident history|Approved/);
+  assert.equal(nodes.some(node => node.type === 'TextInput'), false);
+  assert.equal(nodes.some(node => node.type === 'SubmitButton'), false);
+  assert.doesNotMatch(text(nodes), /Back to trip/);
+  assert.deepEqual(f.state.routes, []);
+});
+
+test('offline request details remain read-only and become real document details after background sync', async () => {
+  const f = await materialRequestResult('Pending');
+  let nodes = await f.render();
+  assert.match(text(nodes), /Saved offline/);
+  assert.match(text(nodes), /Read-only/);
+  assert.equal(nodes.find(node => node.type === 'RequestScreen').props.title, 'Material Request');
+  assert.match(text(nodes), /Work gloves/);
+  assert.doesNotMatch(text(nodes), /MR-0001|PRIVATE-OP-ID|Approved/);
+  f.state.syncing = true; f.state.callbacks.sync();
+  f.state.saved = { ...f.state.saved, status: 'Completed' };
+  f.state.syncing = false; f.state.callbacks.sync();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'RequestScreen').props.title, 'MR-0001');
+  assert.match(text(nodes), /Draft/);
+  assert.doesNotMatch(text(nodes), /Saved offline/);
+});
+
+test('request review offers Sync Center only for attention and clears details when the workspace locks', async () => {
+  const f = await materialRequestResult('Needs Attention');
+  let nodes = await f.render();
+  assert.match(text(nodes), /Needs attention/);
+  const review = nodes.find(node => node.type === 'Pressable');
+  review.props.onPress();
+  assert.deepEqual(f.state.routes, ['/sync-center']);
+  f.state.scope = null; f.state.callbacks.workspace();
+  nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Work gloves|Supplies for tomorrow|MR-0001/);
+  assert.equal(nodes.some(node => node.type === 'SubmitButton'), false);
+});
+
+test('a late request-detail response cannot reappear after switching or locking the workspace', async () => {
+  const f = await materialRequestResult();
+  await f.render();
+  let finish;
+  f.state.detailHook = () => new Promise(resolve => { finish = resolve; });
+  let nodes = await f.render();
+  nodes.find(node => node.type === 'RequestScreen').props.onRefresh();
+  await new Promise(setImmediate);
+  f.state.scope = null; f.state.callbacks.session();
+  finish();
+  nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /MR-0001|Work gloves|Supplies for tomorrow/);
+});
 
 async function stopActionsScreen({ pending = {}, statuses = ['Ready', 'Ready'] } = {}) {
   const h = harness(), calls = [];
