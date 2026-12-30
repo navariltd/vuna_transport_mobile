@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatAddress, StatusBadge } from './components';
 import { TripMap } from './trip_map';
 import type { DeliveryStop, TransportTask } from './types';
-import { taskTitle } from './task_model';
+import { taskFinished, taskTitle } from './task_model';
 import { colors, radius, spacing } from '../../shared/theme';
 import { useStopNavigation } from './use_stop_navigation';
 
@@ -33,14 +33,21 @@ export function StopLocation({ stop, party, tripName }: { stop: DeliveryStop; pa
   </>;
 }
 
-export function StopActionCard({ task, number, onPress }: { task: TransportTask; number: number; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} style={taskStyles.actionCard}>
-    <View style={taskStyles.sequence}><Text style={taskStyles.sequenceText}>{number}</Text></View>
-    <View style={taskStyles.flex}><View style={taskStyles.cardHeading}><Text style={taskStyles.cardTitle}>{taskTitle(task)}</Text><StatusBadge status={task.status} /></View>
-      <Text style={taskStyles.reference}>{task.reference_name || task.return_request || task.dispatch_stock_entry || task.delivery_note || 'Document pending'}</Text>
-      {task.items?.length ? <Text style={taskStyles.muted}>{task.items.length} item {task.items.length === 1 ? 'line' : 'lines'}</Text> : null}
+export function StopActionCard({ task, number, current = false, onPress }: { task: TransportTask; number: number; current?: boolean; onPress: () => void }) {
+  const finished = taskFinished(task);
+  const reference = task.reference_name || task.return_request || task.dispatch_stock_entry || task.delivery_note || 'Document pending';
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${taskTitle(task)}, ${reference}, ${task.status}`} onPress={onPress} style={({ pressed }) => [taskStyles.actionCard, finished && taskStyles.actionFinished, current && taskStyles.actionCurrent, pressed && taskStyles.actionPressed]}>
+    <View style={taskStyles.sequence}>
+      <View style={[taskStyles.sequenceFrame, current && taskStyles.sequenceCurrent]}><Text style={[taskStyles.sequenceText, current && taskStyles.sequenceCurrentText]}>{number}</Text></View>
+      <View accessible={false} style={[taskStyles.sequenceLine, finished && taskStyles.sequenceLineFinished]} />
+    </View>
+    <View style={taskStyles.actionBody}>
+      {current ? <Text style={taskStyles.nextAction}>Next action</Text> : null}
+      <View style={taskStyles.actionHeading}><Text style={[taskStyles.actionTitle, finished && taskStyles.actionTitleFinished]}>{task.task_type === 'Customer Delivery' ? 'Delivery' : taskTitle(task)}</Text><StatusBadge status={task.status} /></View>
+      <Text style={taskStyles.actionReference}>{reference}</Text>
+      {task.items?.length ? <Text style={taskStyles.actionMeta}>{task.items.length} {task.items.length === 1 ? 'item' : 'items'}</Text> : null}
       {task.blocked_reason ? <Text style={taskStyles.warning}>{task.blocked_reason}</Text> : null}
-    </View><Ionicons name="chevron-forward" color={colors.faint} size={20} />
+    </View><Ionicons accessible={false} name="chevron-forward" color={current ? colors.primary : colors.muted} size={20} />
   </Pressable>;
 }
 
@@ -58,9 +65,24 @@ export const taskStyles = StyleSheet.create({
   contactRow: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: spacing.lg, borderBottomColor: colors.divider, borderBottomWidth: 1 },
   outline: { borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, minHeight: 44, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' },
   outlineText: { fontFamily: 'Inter_600SemiBold', color: colors.ink, fontSize: 13 },
-  actionCard: { flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, marginTop: 12 },
-  sequence: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
-  sequenceText: { color: colors.ink, fontFamily: 'Inter_600SemiBold' },
+  actionCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, marginBottom: 8, minHeight: 80 },
+  actionFinished: { borderColor: colors.divider },
+  actionCurrent: { borderColor: colors.primary },
+  actionPressed: { backgroundColor: colors.primarySoft },
+  sequence: { alignItems: 'center', alignSelf: 'stretch', marginRight: 12 },
+  sequenceFrame: { minWidth: 32, minHeight: 32, borderRadius: 8, padding: 4, backgroundColor: colors.divider, alignItems: 'center', justifyContent: 'center' },
+  sequenceCurrent: { backgroundColor: colors.primarySoft },
+  sequenceText: { color: colors.muted, fontFamily: 'Inter_700Bold', fontSize: 13, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  sequenceCurrentText: { color: colors.primary },
+  sequenceLine: { width: 2, flex: 1, minHeight: 36, marginTop: 8, backgroundColor: colors.divider },
+  sequenceLineFinished: { backgroundColor: colors.success },
+  actionBody: { flex: 1, minWidth: 0, marginRight: 8 },
+  actionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  actionTitle: { flexBasis: 100, flexGrow: 1, flexShrink: 1, color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 16, lineHeight: 23 },
+  actionTitleFinished: { color: colors.muted, fontFamily: 'Inter_500Medium' },
+  actionReference: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 4 },
+  actionMeta: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 12, lineHeight: 18, marginTop: 4 },
+  nextAction: { color: colors.primary, fontFamily: 'Inter_600SemiBold', fontSize: 12, lineHeight: 18, marginBottom: 4 },
   cardHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   cardTitle: { color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 15 },
   reference: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 7 },

@@ -100,6 +100,68 @@ async function dashboard({ trips = [], offline = false, error = '', linked = tru
 const text = nodes => nodes.filter(node => node.type === 'Text').map(node => node.props.children).flat().join(' ');
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
+async function stopActionsScreen({ pending = {}, statuses = ['Ready', 'Ready'] } = {}) {
+  const h = harness(), calls = [];
+  const model = load('src/features/trips/task_model.ts', {});
+  const components = load('src/features/trips/task_components.tsx', {
+    ...h.dependencies,
+    'expo-linking': { openURL() {} },
+    './components': h.components,
+    './trip_map': { TripMap: 'TripMap' },
+    './task_model': model,
+    '../../shared/theme': theme,
+    './use_stop_navigation': { useStopNavigation: () => () => {} },
+  });
+  const work = { source: 'server', trip: { name: 'TRIP/A' }, pending, stop: {
+    name: 'STOP/B', customer: 'BKN Distributors', delivery_note: 'DN-1', customer_address: 'Kerogine, Meru',
+    tasks: [
+      { name: 'DELIVERY', task_type: 'Customer Delivery', status: statuses[0], delivery_note: 'DN-1' },
+      { name: 'PICKUP', task_type: 'Return Pickup', status: statuses[1], return_request: 'RR-1', items: [{ item_code: 'MILK' }] },
+    ],
+  } };
+  const screen = load('src/features/trips/stop_tasks_screen.tsx', {
+    ...h.dependencies,
+    'expo-router': { ...h.dependencies['expo-router'], router: h.dependencies['expo-router'].useRouter(), useLocalSearchParams: () => ({ tripName: 'TRIP/A', stopName: 'STOP/B' }) },
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    './components': h.components,
+    './task_components': components,
+    './task_model': model,
+    './task_repository': { loadStopWork: async (...args) => { calls.push(args); return work; } },
+    '../../offline/transport_proof_repository': { loadTransportProof: async () => ({}) },
+    '../../shared/theme': theme,
+    '../../offline/connectivity': { useConnectivity: () => ({ isOffline: false }) },
+    '../../offline/use_trip_work_refresh': { useTripWorkRefresh: callback => h.dependencies.react.useEffect(() => { void callback(); }, [callback]) },
+  }).default;
+  return { ...h, calls, components, render: () => h.render(screen) };
+}
+
+test('stop overview uses trip-style progress cards while preserving delivery and pickup routes', async () => {
+  const f = await stopActionsScreen();
+  const nodes = await f.render();
+  assert.match(text(nodes), /BKN Distributors/);
+  assert.doesNotMatch(text(nodes), /Actions at this stop/);
+  const progress = nodes.find(node => node.props.accessibilityLabel === 'Stop progress');
+  assert.equal(progress.props.accessibilityValue.text, '0 of 2 actions recorded');
+  const delivery = button(nodes, 'Customer delivery, DN-1, Ready');
+  const pickup = button(nodes, 'Collect returns, RR-1, Ready');
+  assert.ok(delivery.props.style({ pressed: false }).some(style => style?.borderColor === theme.colors.primary));
+  delivery.props.onPress();
+  pickup.props.onPress();
+  assert.deepEqual(f.routes, ['/trips/TRIP%2FA/stops/STOP%2FB', '/trips/TRIP%2FA/tasks/PICKUP?stopName=STOP%2FB']);
+});
+
+test('completed stop actions keep their progress rail and queued pickups still link Sync Center', async () => {
+  const f = await stopActionsScreen({ statuses: ['Completed', 'Ready'], pending: { PICKUP: 'Pending' } });
+  const nodes = await f.render();
+  assert.equal(nodes.find(node => node.props.accessibilityLabel === 'Stop progress').props.accessibilityValue.now, 50);
+  assert.ok(nodes.some(node => node.type === 'View' && Array.isArray(node.props.style) && node.props.style.some(style => style?.backgroundColor === theme.colors.success)));
+  assert.match(text(nodes), /Awaiting Sync/);
+  assert.doesNotMatch(text(nodes), /Next action/);
+  const sync = nodes.find(node => node.type === 'Pressable' && node.props.children?.props?.children === 'Open Sync Center');
+  sync.props.onPress();
+  assert.equal(f.routes[0], '/sync-center');
+});
+
 test('Home keeps cached trips, opens exact trip IDs, and retains sync access', async () => {
   const f = await dashboard({ offline: true, trips: [trip('TRIP/A', 'In Transit')] });
   const nodes = await f.render();
