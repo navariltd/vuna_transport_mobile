@@ -20,6 +20,22 @@ function load(file, dependencies) {
   return exports;
 }
 const theme = load('src/shared/theme.ts', {});
+const expenseAmount = load('src/features/requests/expense_amount.ts', {});
+
+test('expense amount formats keystrokes locally and immediately reports raw decimals without timers', async () => {
+  const h = harness(), changes = [];
+  const { ExpenseAmountInput } = load('src/features/requests/expense_amount_input.tsx', {
+    ...h.dependencies, '../../shared/theme': theme, './expense_amount': expenseAmount,
+  });
+  const screen = () => ExpenseAmountInput({ amount: '', label: 'Amount', onAmount: value => changes.push(value) });
+  for (const [typed, expected, raw] of [['1000', '1,000', '1000'], ['1,000.', '1,000.', '1000.'], ['1,000.25', '1,000.25', '1000.25'], ['', '', '']]) {
+    let nodes = await h.render(screen);
+    nodes.find(node => node.type === 'TextInput').props.onChangeText(typed);
+    assert.equal(changes.at(-1), raw, 'confirmation can read the latest edit without waiting for blur or debounce');
+    nodes = await h.render(screen);
+    assert.equal(nodes.find(node => node.type === 'TextInput').props.value, expected);
+  }
+});
 function harness() {
   const slots = [], effects = [], routes = [];
   let cursor = 0;
@@ -304,6 +320,165 @@ test('material request preserves an existing queued request instead of replacing
   assert.equal(pending.payload.purpose, 'Purchase');
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
+
+async function expenseClaimForm({ permitted = true } = {}) {
+  const h = harness(), state = { types: ['Meals', 'Parking'], submissions: [], scope: 'site|driver', nextId: 0 };
+  const picker = load('src/features/requests/expense_type_picker.tsx', {
+    ...h.dependencies,
+    'react-native': { ...native, Platform: { OS: 'android' }, FlatList: ({ data, renderItem, numColumns, onRefresh }) => jsx('ExpenseCatalogue', { numColumns, onRefresh, children: data.map(item => renderItem({ item })) }) },
+    '../../shared/theme': theme,
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    './expense_amount_input': { ExpenseAmountInput: ({ amount, label, onAmount }) => jsx('TextInput', { accessibilityLabel: label, value: expenseAmount.formatExpenseAmountInput(amount), onChangeText: value => onAmount(value.replace(/,/g, '')) }) },
+  });
+  const screen = load('src/app/trips/[tripName]/requests/expense-claim.tsx', {
+    ...h.dependencies,
+    'expo-crypto': { randomUUID: () => `ID-${++state.nextId}` },
+    '../../../../features/requests/api': {
+      getMobileRequestSetup: async () => ({ expense_types: [...state.types], permissions: { expense_claim: permitted } }),
+      createExpenseClaim: async (...args) => {
+        state.submissions.push(args);
+        if (state.submitHook) return state.submitHook();
+        return { name: 'EXP-1', doctype: 'Expense Claim', status: 'Draft' };
+      },
+    },
+    '../../../../features/requests/components': {
+      RequestScreen: ({ children, footer, error, onRefresh }) => jsx('ExpenseRequest', { onRefresh, children: [jsx('Text', { children: error }), children, footer] }),
+      SubmitButton: 'SubmitButton', FieldError: ({ message }) => jsx('Text', { children: message }), requestStyles: {},
+    },
+    '../../../../features/requests/expense_type_picker': picker,
+    '../../../../features/requests/expense_claim_result': { ExpenseClaimResult: 'ExpenseClaimResult' },
+    '../../../../features/requests/expense_amount': expenseAmount,
+    '../../../../offline/cache': { getOfflineScope: async () => state.scope },
+    '../../../../shared/theme': theme,
+  }).default;
+  return { state, render: () => h.render(screen) };
+}
+const confirmExpensesButton = nodes => nodes.find(node => node.type === 'Pressable' && node.props.children?.[0]?.props?.children === 'Confirm expenses');
+
+test('full-width expense picker shows one amount per type; submission preserves grouped amounts and defaults dates to today', async () => {
+  const f = await expenseClaimForm();
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /HRMS review|1 of 20 rows|Expense 1/);
+  assert.equal(nodes.find(node => node.type === 'SubmitButton').props.label, 'Submit');
+  assert.equal(nodes.find(node => node.type === 'SubmitButton').props.pinned, true);
+  button(nodes, 'Select claim expenses').props.onPress();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'ExpenseCatalogue').props.numColumns, 1);
+  const addMeals = button(nodes, 'Add Meals').props.onPress;
+  addMeals();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Amount for Meals 1').props.onChangeText('1,125.50');
+  assert.equal(button(nodes, 'Add Meals'), undefined);
+  assert.doesNotMatch(text(nodes), /Add another/);
+  addMeals(); // A stale or repeated tap must not insert the same expense type twice.
+  nodes = await f.render();
+  assert.equal(nodes.filter(node => node.type === 'TextInput' && node.props.accessibilityLabel?.startsWith('Amount for Meals')).length, 1);
+  button(nodes, 'Add Parking').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Amount for Parking 1').props.onChangeText('50');
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Amount for Meals 1').props.value, '1,125.50');
+  confirmExpensesButton(nodes).props.onPress();
+  nodes = await f.render();
+  assert.equal(f.state.submissions.length, 0);
+  assert.match(text(nodes), /1,175.50/);
+  assert.doesNotMatch(text(nodes), /Expense date|Description/);
+  assert.equal(nodes.filter(node => node.type === 'TextInput').length, 1, 'only Remarks is editable on the review screen');
+  await nodes.find(node => node.type === 'ExpenseRequest').props.onRefresh();
+  nodes = await f.render();
+  assert.match(text(nodes), /1,175.50/);
+  await nodes.find(node => node.type === 'SubmitButton').props.onPress();
+  assert.equal(f.state.submissions.length, 1);
+  const [tripName, payload, scope] = f.state.submissions[0];
+  assert.equal(tripName, 'TRIP/A'); assert.equal(scope, 'site|driver');
+  assert.equal(payload.expenses.length, 2);
+  assert.equal('description' in payload.expenses[0], false);
+  assert.equal(payload.expenses[0].amount, 1125.5);
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  assert.equal(payload.expenses[0].expense_date, today);
+  assert.equal(payload.expenses[1].expense_date, today);
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'ExpenseClaimResult').props.created.name, 'EXP-1');
+  assert.equal(nodes.some(node => node.type === 'SubmitButton'), false);
+});
+
+test('expense picker cancels changes, rejects nonfinite amounts and supports searching and live choice refresh', async () => {
+  const f = await expenseClaimForm();
+  let nodes = await f.render();
+  button(nodes, 'Select claim expenses').props.onPress(); nodes = await f.render();
+  button(nodes, 'Add Meals').props.onPress(); nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Amount for Meals 1').props.onChangeText('Infinity');
+  nodes = await f.render(); confirmExpensesButton(nodes).props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /amount greater than zero/);
+  f.state.types.push('Tolls');
+  nodes.find(node => node.type === 'ExpenseCatalogue').props.onRefresh(); nodes = await f.render();
+  assert.ok(button(nodes, 'Add Tolls'));
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Search expense types').props.onChangeText('parking');
+  nodes = await f.render(); assert.ok(button(nodes, 'Add Parking')); assert.equal(button(nodes, 'Add Meals'), undefined);
+  nodes.find(node => node.type === 'Modal').props.onRequestClose(); nodes = await f.render();
+  assert.match(text(nodes), /Choose expenses for this claim/);
+  assert.equal(f.state.submissions.length, 0);
+});
+
+test('expense submission blocks empty claims and duplicate taps; retries retain the same idempotency key', async () => {
+  const f = await expenseClaimForm();
+  let nodes = await f.render();
+  await nodes.find(node => node.type === 'SubmitButton').props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /Select at least one expense/);
+  button(nodes, 'Select claim expenses').props.onPress(); nodes = await f.render();
+  button(nodes, 'Add Meals').props.onPress(); nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Amount for Meals 1').props.onChangeText('20');
+  nodes = await f.render(); confirmExpensesButton(nodes).props.onPress(); nodes = await f.render();
+  let fail;
+  f.state.submitHook = () => new Promise((_resolve, reject) => { fail = reject; });
+  const submit = nodes.find(node => node.type === 'SubmitButton').props.onPress;
+  const first = submit(); await new Promise(setImmediate); await submit();
+  assert.equal(f.state.submissions.length, 1);
+  fail(Error('Offline')); await first;
+  f.state.submitHook = null; nodes = await f.render();
+  await nodes.find(node => node.type === 'SubmitButton').props.onPress();
+  assert.equal(f.state.submissions[0][1].request_id, f.state.submissions[1][1].request_id);
+});
+
+test('expense API binds submission to the account that owns the draft', async () => {
+  const calls = [];
+  const api = load('src/features/requests/api.ts', {
+    '../../auth/session': { callMobileMethod: async (...args) => { calls.push(args); return {}; } },
+    '../../storage/onboarding': { getOnboardingRecord: async () => ({ installationId: 'I', deviceIdentifier: 'D' }) },
+  });
+  await api.createExpenseClaim('TRIP', { expenses: [] }, 'site|driver');
+  assert.equal(calls[0][0], 'vuna_transport.api.create_mobile_trip_expense_claim');
+  assert.equal(calls[0][4], 'site|driver');
+});
+
+test('created expense claim shows read-only actual workflow details and clears on workspace lock', async () => {
+  const h = harness();
+  const state = { scope: 'site|driver' };
+  const props = { created: { name: 'EXP-1', doctype: 'Expense Claim', status: 'Draft' }, ownerScope: 'site|driver', expenses: [{ id: 'ROW', expenseType: 'Meals', amount: '20', expenseDate: '2026-01-01', description: '' }], remarks: 'Trip expenses', tripName: 'TRIP' };
+  const { ExpenseClaimResult } = load('src/features/requests/expense_claim_result.tsx', {
+    ...h.dependencies,
+    '../../auth/session': { subscribeToSessionChange: callback => { state.session = callback; return () => {}; } },
+    '../../auth/offline_workspace': { subscribeToOfflineWorkspace: callback => { state.workspace = callback; return () => {}; } },
+    '../../offline/cache': { getOfflineScope: async () => state.scope },
+    '../../offline/request_repository': { loadMobileRequestDetails: async (kind, name, refresh) => {
+      assert.equal(kind, 'Expense Claim'); assert.equal(name, 'EXP-1'); assert.equal(refresh, true);
+      return { data: { ...props.created, currency: 'KES', delivery_trip: 'TRIP', amount: 20, items: [{ expense_type: 'Meals', amount: 20, expense_date: '2026-01-01' }] } };
+    } },
+    '../../shared/theme': theme,
+    './expense_amount': expenseAmount,
+    './components': { RequestScreen: ({ title, children, error }) => jsx('ExpenseDetails', { title, children: [jsx('Text', { children: error }), children] }) },
+  });
+  const render = () => h.render(() => ExpenseClaimResult(props));
+  let nodes = await render();
+  assert.equal(nodes.find(node => node.type === 'ExpenseDetails').props.title, 'EXP-1');
+  assert.match(text(nodes), /Read-only/); assert.match(text(nodes), /Draft/); assert.match(text(nodes), /Meals/); assert.match(text(nodes), /20.00/);
+  assert.doesNotMatch(text(nodes), /Approved|Tap to return/);
+  assert.equal(nodes.some(node => node.type === 'TextInput' || node.type === 'Pressable'), false);
+  state.scope = null; state.workspace(); nodes = await render();
+  assert.equal(nodes.find(node => node.type === 'ExpenseDetails').props.title, 'Expense Claim');
+  assert.doesNotMatch(text(nodes), /Meals|20.00|Trip expenses/);
+});
 
 async function materialRequestResult(status = 'Completed') {
   const h = harness();

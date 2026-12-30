@@ -64,11 +64,13 @@ export async function searchMaterialRequestItems(
 export async function createExpenseClaim(
   tripName: string,
   payload: Record<string, unknown>,
+  ownerScope?: string,
 ): Promise<CreatedMobileRequest> {
   return callMobileMethod(
     'vuna_transport.api.create_mobile_trip_expense_claim',
     { ...(await requestArgs()), trip_name: tripName, payload },
     'Could not create the Expense Claim.',
+    undefined, ownerScope,
   );
 }
 
