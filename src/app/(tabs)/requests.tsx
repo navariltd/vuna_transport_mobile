@@ -23,10 +23,10 @@ export default function RequestsScreen({ tripName }: { tripName?: string }) {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     try {
       setError('');
-      const loaded = await loadMobileRequestHistory(tripName);
+      const loaded = await loadMobileRequestHistory(tripName, refresh);
       setRequests(loaded.data);
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load your requests.');
@@ -59,7 +59,7 @@ export default function RequestsScreen({ tripName }: { tripName?: string }) {
     <StatusBar style="dark" />
     <ScrollView
       contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl colors={[colors.ink]} onRefresh={() => { setRefreshing(true); void load(); }} refreshing={refreshing} tintColor={colors.ink} />}
+      refreshControl={<RefreshControl colors={[colors.primary]} onRefresh={() => { setRefreshing(true); void load(true); }} refreshing={refreshing} tintColor={colors.primary} />}
     >
       {tripName ? <ScreenHeader back title="Trip requests" /> : <View style={styles.pageHeader}><Image source={require('../../../assets/icon.png')} style={styles.logo} /><Text style={styles.pageTitle}>Requests</Text><ConnectivityBadge /></View>}
       <Text style={styles.title}>Your requests</Text>

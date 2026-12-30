@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as Crypto from 'expo-crypto';
@@ -37,23 +37,26 @@ export default function CollectionsScreen() {
   const requestId = useRef(Crypto.randomUUID());
   const locationEvidence = useRef<DeviceLocation | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    Promise.all([getTripDetails(tripName), getUnplannedCollections(tripName, stopName), getCollectionSetup(tripName, stopName)]).then(([result, records, setup]) => {
-      if (!alive) return;
+  const loadRevision = useRef(0);
+  const load = useCallback(async () => {
+    const revision = ++loadRevision.current;
+    setError('');
+    try {
+      const [result, records, setup] = await Promise.all([getTripDetails(tripName), getUnplannedCollections(tripName, stopName), getCollectionSetup(tripName, stopName)]);
+      if (revision !== loadRevision.current) return;
       const stop = result.trip.stops.find((row) => row.name === stopName);
       if (!stop) throw new Error('This stop is no longer part of the trip.');
       const label = stop.location_label || stop.customer || stop.address || stop.name;
       setStopLabel(label);
       setReferenceTypes(setup.reference_types);
       setEnabled(Boolean(setup.enabled));
-      setReferenceType(setup.reference_types[0] || '');
+      setReferenceType((current) => current || setup.reference_types[0] || '');
       setHistory(records);
       setActive(Boolean(setup.enabled) && Boolean(result.trip.actual_start) && !result.trip.actual_completion && result.trip.status !== 'Completed');
-    }).catch((exception) => { if (alive) setError(exception instanceof Error ? exception.message : 'Could not load collections.'); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    } catch (exception) { if (revision === loadRevision.current) setError(exception instanceof Error ? exception.message : 'Could not load collections.'); }
+    finally { if (revision === loadRevision.current) setLoading(false); }
   }, [tripName, stopName]);
+  useEffect(() => { void load(); const revision = loadRevision; return () => { revision.current++; }; }, [load]);
 
   const clearSourceItems = () => { setLoadedReference(''); setOptions([]); setLines([newLine()]); setOpen(null); setUnitOpen(null); setErrors({}); };
   const loadReference = async () => {
@@ -105,7 +108,7 @@ export default function CollectionsScreen() {
     finally { setBusy(false); }
   };
 
-  return <RequestScreen title="Unplanned collections" loading={loading} error={error}>
+  return <RequestScreen title="Unplanned collections" loading={loading} error={error} onRefresh={busy ? undefined : load}>
     <Text style={styles.intro}>{stopLabel ? `${stopLabel} · ` : ''}Record an additional collection at this stop, before or after its delivery POD while the trip is active. This records custody evidence only, not stock receipt or customer credit.</Text>
     {success ? <Text accessibilityLiveRegion="polite" style={styles.intro}>{success}</Text> : null}
     {history.map((record) => <View key={record.name} style={{ marginTop: 16 }}>

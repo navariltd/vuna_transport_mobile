@@ -45,12 +45,12 @@ export default function TripIncidentsScreen() {
   const [resolving, setResolving] = useState<VehicleIncidentSummary | null>(null);
   const [resolution, setResolution] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     if (!tripName) return;
     try {
       setError('');
       setSaved(operationId ? await reviewDriverAction(operationId, 'report_incident', tripName) : await pendingDriverAction('report_incident', tripName));
-      setData(await loadDriverIncidents(tripName));
+      setData(await loadDriverIncidents(tripName, refresh));
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load Vehicle Incidents.');
     } finally {
@@ -127,7 +127,7 @@ export default function TripIncidentsScreen() {
     <ScrollView
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={colors.ink} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} colors={[colors.primary]} tintColor={colors.primary} />}
       ref={contentRef}
     >
       <ScreenHeader back title="Vehicle Incidents" />

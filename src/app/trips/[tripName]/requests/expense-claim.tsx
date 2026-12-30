@@ -97,7 +97,7 @@ export default function ExpenseClaimRequestScreen() {
     }
   };
 
-  return <RequestScreen error={error} loading={!fontsLoaded || loading} title="Expense Claim">
+  return <RequestScreen error={error} loading={!fontsLoaded || loading} onRefresh={submitting ? undefined : load} title="Expense Claim">
     <StatusBar style="dark" />
     {created ? <>
       <Text style={requestStyles.intro}>Your claim has been saved in HRMS for review.</Text>
