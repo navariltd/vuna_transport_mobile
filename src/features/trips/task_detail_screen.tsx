@@ -12,6 +12,7 @@ import { loadStopWork } from './task_repository';
 import { loadTransportProof } from '../../offline/transport_proof_repository';
 import { colors } from '../../shared/theme';
 import { StopProofLink } from '../proof-of-delivery/stop_proof_link';
+import { useTripWorkRefresh } from '../../offline/use_trip_work_refresh';
 
 export default function TransportTaskScreen() {
   const router = useRouter();
@@ -24,11 +25,11 @@ export default function TransportTaskScreen() {
   const [error, setError] = useState('');
   const [proofError, setProofError] = useState('');
   const version = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     const current = ++version.current;
     try {
       setError(''); setProofError(''); setProof(undefined);
-      const result = await loadStopWork(tripName, stopName);
+      const result = await loadStopWork(tripName, stopName, refresh);
       const task = stopActions(result.stop, result.pending).find((item) => item.name === taskName);
       if (!task || task.task_type === 'Customer Delivery') throw new Error('This action is no longer assigned to this stop.');
       if (current !== version.current) return;
@@ -42,10 +43,12 @@ export default function TransportTaskScreen() {
           if (current === version.current) setProofError(exception instanceof Error ? exception.message : 'Connect to download the confirmation details.');
         }
       }
+      return result.source;
     } catch (exception) { if (current === version.current) setError(exception instanceof Error ? exception.message : 'Could not load this action.'); }
     finally { if (current === version.current) { setLoading(false); setRefreshing(false); } }
   }, [tripName, stopName, taskName]);
-  useFocusEffect(useCallback(() => { void load(); return () => { version.current += 1; }; }, [load]));
+  useTripWorkRefresh(load, tripName);
+  useFocusEffect(useCallback(() => () => { version.current += 1; }, []));
   if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
   const task = work && stopActions(work.stop, work.pending).find((item) => item.name === taskName);
   if (!work || !task || error) return <SafeScreen style={styles.screen}><ScreenHeader back title="Stop action" /><StateView error={error || 'Action unavailable.'} onRetry={load} /></SafeScreen>;
@@ -59,7 +62,7 @@ export default function TransportTaskScreen() {
   const party = task.party_name || work.stop.vuna_depot_names || work.stop.location_label || work.stop.customer || 'Depot';
   const status = task.queued ? task.status : proof?.docstatus === 1 ? proof.outcome || 'Completed' : task.status;
   return <SafeScreen style={styles.screen}><StatusBar style="dark" />
-    <ScrollView style={{ flex: 1 }} removeClippedSubviews={false} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}>
+    <ScrollView style={{ flex: 1 }} removeClippedSubviews={false} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} />}>
       <ScreenHeader back title={taskTitle(task)} />
       <View style={styles.documentHeading}><View style={styles.flex}><Text style={styles.documentName}>{reference}</Text><Text style={styles.documentParty}>{party}</Text></View><StatusBadge status={status} /></View>
       <StopLocation stop={work.stop} party={party} tripName={tripName} pickup={pickup} />

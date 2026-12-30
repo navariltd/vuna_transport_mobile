@@ -2,7 +2,7 @@ import { SafeScreen } from '../../../../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import * as Linking from 'expo-linking';
-import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -14,6 +14,7 @@ import { loadDeliveryNoteDetails } from '../../../../../offline/trip_repository'
 import { colors, radius, spacing } from '../../../../../shared/theme';
 import { useStopNavigation } from '../../../../../features/trips/use_stop_navigation';
 import { StopProofLink } from '../../../../../features/proof-of-delivery/stop_proof_link';
+import { useTripWorkRefresh } from '../../../../../offline/use_trip_work_refresh';
 
 export default function DeliveryNoteScreen() {
   const router = useRouter();
@@ -31,6 +32,7 @@ export default function DeliveryNoteScreen() {
       setError('');
       const result = await loadDeliveryNoteDetails(tripName, stopName, refresh);
       setDetails(result.data);
+      return result.source;
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load the Delivery Note.');
     } finally {
@@ -39,7 +41,7 @@ export default function DeliveryNoteScreen() {
     }
   }, [stopName, tripName]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useTripWorkRefresh(load, tripName);
   if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
   if (error || !details) return <SafeScreen style={styles.screen}><ScreenHeader back title="Delivery Note" /><StateView error={error || 'Delivery Note not found.'} onRetry={load} /></SafeScreen>;
 
@@ -49,8 +51,9 @@ export default function DeliveryNoteScreen() {
   const address = formatAddress(stop);
   const awaitingSync = stop.delivery_status === 'Awaiting Sync'
     || stop.proof_of_delivery?.status === 'Awaiting Sync';
+  const needsAttention = stop.proof_of_delivery?.status === 'Needs Attention';
   const completed = !awaitingSync && Boolean(submittedPod || stop.proof_of_delivery?.docstatus === 1);
-  const deliveryRecorded = awaitingSync || completed;
+  const deliveryRecorded = awaitingSync || needsAttention || completed;
   const currentAction = stopActions(stop).find((task) => task.task_type === 'Customer Delivery');
   const nextAction = nextStopAction(stop, currentAction?.name || '');
   const canCompleteDelivery = Boolean(
@@ -99,6 +102,7 @@ export default function DeliveryNoteScreen() {
 
         {stop.estimated_arrival ? <View style={styles.timeRow}><Ionicons color={colors.muted} name="time-outline" size={22} /><View><Text style={styles.label}>EXPECTED ARRIVAL</Text><Text style={styles.timeValue}>{formatDateTime(stop.estimated_arrival)}</Text></View></View> : null}
 
+        {stopActions(stop).length > 1 ? <Pressable accessibilityRole="button" accessibilityLabel="Stop actions" style={styles.outlineButton} onPress={() => router.push(`/trips/${encodeURIComponent(tripName)}/transfers/${encodeURIComponent(stopName)}` as never)}><Text style={styles.outlineText}>Stop actions</Text><Ionicons name="chevron-forward" size={18} color={colors.ink} /></Pressable> : null}
         <Section title={`Items · ${note.items.length}`}>
           <View style={styles.itemList}>{note.items.map((item) => <View key={item.name} style={styles.itemRow}>
             <View style={styles.itemCopy}><Text style={styles.itemName}>{item.item_name || item.item_code}</Text><Text style={styles.itemCode}>{item.item_code}{item.batch_no ? ` · Batch ${item.batch_no}` : ''}</Text></View>
@@ -114,7 +118,7 @@ export default function DeliveryNoteScreen() {
             <View style={styles.proofItems}>{submittedPod.items.map((item) => <View key={item.name} style={styles.proofItem}><View style={styles.itemCopy}><Text style={styles.itemName}>{item.item_name || item.item_code}</Text><Text style={styles.itemCode}>{item.item_code}</Text></View><View style={styles.quantitySummary}><Text style={styles.acceptedQuantity}>{item.delivered_qty} accepted</Text><Text style={item.rejected_qty > 0 ? styles.rejectedQuantity : styles.proofSubtle}>{item.rejected_qty} rejected</Text></View></View>)}</View>
           </View>
         </Section> : null}
-        {awaitingSync ? <View style={styles.pendingCard}><Ionicons color={colors.warning} name="cloud-upload-outline" size={24} /><View style={styles.completedCopy}><Text style={styles.pendingTitle}>Delivery saved</Text><Text style={styles.pendingText}>Awaiting synchronization</Text></View></View> : null}
+        {awaitingSync || needsAttention ? <View style={styles.pendingCard}><Ionicons color={colors.warning} name="cloud-upload-outline" size={24} /><View style={styles.completedCopy}><Text style={styles.pendingTitle}>Delivery saved</Text><Text style={styles.pendingText}>{needsAttention ? 'Needs attention in Sync Center' : 'Awaiting synchronization'}</Text></View></View> : null}
         <StopProofLink tripName={tripName} stopName={stopName} serverName={submittedPod?.name || (stop.proof_of_delivery?.docstatus === 1 ? stop.proof_of_delivery.name : undefined)} />
         {!deliveryRecorded && stop.requires_trip_start ? <View style={styles.startNotice}><Ionicons color={colors.muted} name="information-circle-outline" size={20} /><Text style={styles.startNoticeText}>Start the Delivery Trip before recording arrival at this stop.</Text></View> : null}
       </ScrollView>

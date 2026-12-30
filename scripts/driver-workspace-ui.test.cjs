@@ -52,6 +52,8 @@ function harness() {
     '@expo-google-fonts/inter': { useFonts: () => [true] },
     'expo-status-bar': { StatusBar: 'StatusBar' },
     'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider' },
+    '../../../offline/use_trip_work_refresh': { useTripWorkRefresh: callback => effect(() => { void callback(); }, [callback]) },
+    '../../../../../offline/use_trip_work_refresh': { useTripWorkRefresh: callback => effect(() => { void callback(); }, [callback]) },
   };
   const components = load('src/features/trips/components.tsx', {
     ...dependencies, 'react-native-svg': { default: 'Svg', Path: 'Path' },
@@ -85,8 +87,7 @@ async function dashboard({ trips = [], offline = false, error = '', linked = tru
     '../../features/trips/components': h.components,
     '../../features/trips/trip_search': load('src/features/trips/trip_search.ts', {}),
     '../../offline/components': { SyncStatusPill: 'SyncStatusPill' },
-    '../../offline/connectivity': { useConnectivity: () => ({ isOffline: offline, isResolved: true }) },
-    '../../offline/home_refresh': { watchAssignedTrips: (callback, online) => { state.watchers.push(online); void callback(); return () => {}; } },
+    '../../offline/use_trip_work_refresh': { useTripWorkRefresh: callback => h.dependencies.react.useEffect(() => { state.watchers.push(!offline); void callback(); }, [callback]) },
     '../../offline/trip_repository': { loadAssignedTrips: async (...args) => {
       state.calls.push(args);
       if (state.error) throw Error(state.error);
@@ -436,7 +437,7 @@ async function stopActionsScreen({ pending = {}, statuses = ['Ready', 'Ready'] }
   return { ...h, calls, components, render: () => h.render(screen) };
 }
 
-test('stop overview uses trip-style progress cards while preserving delivery and pickup routes', async () => {
+test('stop overview uses trip-style progress cards while preserving delivery, pickup and refresh routes', async () => {
   const f = await stopActionsScreen();
   const nodes = await f.render();
   assert.match(text(nodes), /BKN Distributors/);
@@ -449,6 +450,9 @@ test('stop overview uses trip-style progress cards while preserving delivery and
   delivery.props.onPress();
   pickup.props.onPress();
   assert.deepEqual(f.routes, ['/trips/TRIP%2FA/stops/STOP%2FB', '/trips/TRIP%2FA/tasks/PICKUP?stopName=STOP%2FB']);
+  nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.onRefresh();
+  await new Promise(setImmediate);
+  assert.equal(f.calls.at(-1)[2], true);
 });
 
 test('completed stop actions keep their progress rail and queued pickups still link Sync Center', async () => {
@@ -716,6 +720,21 @@ test('Delivery Note directions support coordinates alone and hide when neither a
     assert.equal(button(nodes, 'View delivery address on map').props.disabled, !coordinates);
     assert.match(text(nodes), /Address unavailable/);
   }
+});
+
+test('a refreshed delivery exposes its newly assigned pickup without enabling a second failed proof', async () => {
+  const f = await deliveryNoteScreen({
+    can_complete_delivery: false,
+    proof_of_delivery: { name: 'offline-proof', status: 'Needs Attention', docstatus: 0 },
+    tasks: [{ name: 'PICKUP', task_type: 'Return Pickup', status: 'Ready' }],
+  });
+  const nodes = await f.render();
+  assert.match(text(nodes), /Stop actions/);
+  assert.match(text(nodes), /Needs attention in Sync Center/);
+  assert.ok(!nodes.some(node => node.type === 'Text' && node.props.children === 'Complete delivery'));
+  const actions = button(nodes, 'Stop actions');
+  actions.props.onPress();
+  assert.equal(f.routes[0], '/trips/TRIP%2FA/transfers/STOP%2FB');
 });
 
 async function podForm(queuedStatus, onSubmit, mode = 'customer') {

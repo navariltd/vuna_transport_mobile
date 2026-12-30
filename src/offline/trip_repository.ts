@@ -64,7 +64,7 @@ export async function loadAssignedTrips(
 export async function loadTripDetails(tripName: string, refresh = false) {
   const scope = await getOfflineScope();
   const debt = await getCachedValue<{ revision: number; needs_refresh: boolean }>('trip-revision', tripName);
-  const result = await readThroughCache<{ trip: DeliveryTrip }>('delivery-trip', tripName, () => getTripDetails(tripName), { preferCache: !refresh && !debt?.value.needs_refresh });
+  const result = await readThroughCache<{ trip: DeliveryTrip }>('delivery-trip', tripName, () => getTripDetails(tripName), { preferCache: !refresh && !debt?.value.needs_refresh, readWhilePending: true });
   if (result.source === 'server' && debt) await setCachedValue('trip-revision', tripName, { ...debt.value, needs_refresh: false }, scope, debt);
   return { ...result, data: { trip: projectTripOperations(result.data.trip, await getTripOfflineOperations(tripName)) } };
 }
@@ -74,7 +74,7 @@ export async function loadDeliveryNoteDetails(tripName: string, stopName: string
     getDeliveryNoteDetails(tripName, stopName),
     { preferCache: !refresh },
   );
-  const trip = await loadTripDetails(tripName);
+  const trip = await loadTripDetails(tripName, refresh);
   const stop = trip.data.trip.stops.find((row) => row.name === stopName);
   return { ...result, data: { ...result.data, trip: { ...result.data.trip, ...trip.data.trip }, stop: stop || result.data.stop } };
 }

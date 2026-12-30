@@ -98,6 +98,17 @@ test('offline start does not bypass an explicit task dependency', () => {
   assert.equal(result.stops[0].tasks[1].can_record_proof, false);
 });
 
+test('new pickup assignments remain visible alongside pending and attention-required customer proofs', () => {
+  for (const status of ['Pending', 'Needs Attention']) {
+    const result = projection.projectTripOperations(trip, [operation('submit_pod', { stopName: 'STOP' }, status)]);
+    assert.equal(result.stops[0].tasks[1].name, 'PICKUP');
+    assert.equal(result.stops[0].tasks[1].status, 'Ready');
+    assert.equal(result.stops[0].can_complete_delivery, false);
+    assert.equal(result.stops[0].proof_of_delivery.status, status === 'Pending' ? 'Awaiting Sync' : 'Needs Attention');
+    assert.equal(result.stops[0].visited, 0);
+  }
+});
+
 function engine(t) {
   const f = queue(t);
   const calls = [];

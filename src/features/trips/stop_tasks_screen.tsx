@@ -1,6 +1,6 @@
 import { SafeScreen } from '../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -10,6 +10,8 @@ import { stopActions, stopActionPath, taskFinished } from './task_model';
 import { loadStopWork } from './task_repository';
 import { loadTransportProof } from '../../offline/transport_proof_repository';
 import { colors, spacing } from '../../shared/theme';
+import { useTripWorkRefresh } from '../../offline/use_trip_work_refresh';
+import { useConnectivity } from '../../offline/connectivity';
 
 export default function StopTasksScreen() {
   const { tripName, stopName, completed } = useLocalSearchParams<{ tripName: string; stopName: string; completed?: string }>();
@@ -18,18 +20,20 @@ export default function StopTasksScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const load = useCallback(async () => {
+  const { isOffline } = useConnectivity();
+  const load = useCallback(async (refresh = false) => {
     try {
       setError('');
-      const result = await loadStopWork(tripName, stopName);
+      const result = await loadStopWork(tripName, stopName, refresh);
       setWork(result);
       const actions = stopActions(result.stop, result.pending);
-      if (actions.length === 1 && !completed) router.replace(stopActionPath(tripName, stopName, actions[0]) as never);
+      if (actions.length === 1 && !completed && (result.source === 'server' || isOffline)) router.replace(stopActionPath(tripName, stopName, actions[0]) as never);
       void Promise.allSettled(actions.filter((task) => task.can_record_proof && task.task_type !== 'Customer Delivery' && !task.queued).map((task) => loadTransportProof(task.name)));
+      return result.source;
     } catch (exception) { setError(exception instanceof Error ? exception.message : 'Could not load stop actions.'); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [tripName, stopName, completed]);
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  }, [tripName, stopName, completed, isOffline]);
+  useTripWorkRefresh(load, tripName);
   if (!fontsLoaded || loading) return <SafeScreen style={styles.screen}><StateView loading /></SafeScreen>;
   if (!work || error) return <SafeScreen style={styles.screen}><ScreenHeader back title="Stop actions" /><StateView error={error || 'Stop unavailable.'} onRetry={load} /></SafeScreen>;
   const actions = stopActions(work.stop, work.pending);
@@ -37,7 +41,7 @@ export default function StopTasksScreen() {
   const next = actions.find((task) => !taskFinished(task) && !task.queued && !task.blocked_reason);
   const percentage = actions.length ? Math.round(finished / actions.length * 100) : 0;
   return <SafeScreen style={styles.screen}><StatusBar style="dark" />
-    <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} />}>
+    <ScrollView contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} />}>
       <ScreenHeader back title="Stop actions" />
       <View style={overview.context}>
         <Text style={overview.party}>{work.stop.vuna_depot_names || work.stop.location_label || work.stop.customer || 'Delivery stop'}</Text>

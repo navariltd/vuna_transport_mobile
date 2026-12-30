@@ -1,7 +1,7 @@
 import { SafeScreen } from '../../shared/safe_screen';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -9,15 +9,13 @@ import { StatusBadge, TripProgress, formatDateTime } from '../../features/trips/
 import { searchAssignedTrips } from '../../features/trips/trip_search';
 import type { DeliveryTrip } from '../../features/trips/types';
 import { SyncStatusPill } from '../../offline/components';
-import { useConnectivity } from '../../offline/connectivity';
-import { watchAssignedTrips } from '../../offline/home_refresh';
+import { useTripWorkRefresh } from '../../offline/use_trip_work_refresh';
 import { loadAssignedTrips } from '../../offline/trip_repository';
 import { colors } from '../../shared/theme';
 import { getOnboardingRecord } from '../../storage/onboarding';
 
 export default function DashboardScreen() {
   const router = useRouter();
-  const { isOffline, isResolved } = useConnectivity();
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   const [driverName, setDriverName] = useState('');
   const [message, setMessage] = useState('');
@@ -49,8 +47,7 @@ export default function DashboardScreen() {
     }
   }, [router]);
 
-  useFocusEffect(useCallback(() => watchAssignedTrips(loadProfile, isResolved && !isOffline),
-    [loadProfile, isResolved, isOffline]));
+  useTripWorkRefresh(loadProfile);
 
   const { activeTrips, completedTrips, isSearching } = searchAssignedTrips(trips, searchQuery);
   const resultCount = activeTrips.length + completedTrips.length;

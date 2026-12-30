@@ -1,8 +1,9 @@
 import { SafeScreen } from '../../../shared/safe_screen';
+import { useTripWorkRefresh } from '../../../offline/use_trip_work_refresh';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
-import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
 import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -32,6 +33,7 @@ export default function DeliveryTripScreen() {
       setError('');
       const result = await loadTripDetails(tripName, refresh);
       setTrip(result.data.trip);
+      return result.source;
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : 'Could not load the Delivery Trip.');
     } finally {
@@ -40,7 +42,7 @@ export default function DeliveryTripScreen() {
     }
   }, [tripName]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useTripWorkRefresh(load, tripName);
 
   const recordAction = async (action: 'start_trip' | 'complete_trip') => {
     if (!tripName || actionLoading) return;
