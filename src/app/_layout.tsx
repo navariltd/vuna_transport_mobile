@@ -30,6 +30,7 @@ export default function RootLayout() {
             <Stack.Screen name="map/[mapId]" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/navigation/[stopName]" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/index" />
+            <Stack.Screen name="trips/[tripName]/map" options={{ presentation: 'card', animation: 'none' }} />
             <Stack.Screen name="trips/[tripName]/incidents" />
             <Stack.Screen name="trips/[tripName]/requests/index" />
             <Stack.Screen name="trips/[tripName]/requests/expense-claim" />

@@ -12,8 +12,7 @@ import type { DeliveryTrip } from '../../../features/trips/types';
 import { loadTripDetails } from '../../../offline/trip_repository';
 import { recordTripAction } from '../../../offline/trip_actions';
 import { canCompleteOfflineTrip } from '../../../offline/trip_state';
-import { colors, spacing } from '../../../shared/theme';
-import { TripMap } from '../../../features/trips/trip_map';
+import { colors } from '../../../shared/theme';
 
 export default function DeliveryTripScreen() {
   const router = useRouter();
@@ -26,7 +25,6 @@ export default function DeliveryTripScreen() {
   const [requestMenuOpen, setRequestMenuOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState('');
-  const [mapVisible, setMapVisible] = useState(false);
 
   const load = useCallback(async (refresh = false) => {
     if (!tripName) return;
@@ -66,26 +64,28 @@ export default function DeliveryTripScreen() {
   return (
     <SafeScreen style={styles.screen}>
       <StatusBar style="dark" />
+      <View style={styles.header}><ScreenHeader back title="Trip" /></View>
       <ScrollView
         removeClippedSubviews={false}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(true); }} tintColor={colors.ink} />}
       >
-        <ScreenHeader back title="Delivery Trip" />
         <View style={styles.tripOverview}>
-          <View style={styles.tripDetails}>
-            <View style={styles.tripHeading}>
-              <Text numberOfLines={1} style={styles.tripName}>{trip.name}</Text>
-              <StatusBadge status={trip.status} />
-            </View>
-            <Text style={styles.vehicle}>{trip.vehicle || 'Vehicle not assigned'}</Text>
-            {trip.departure_time ? <Text style={styles.departure}>Departure {formatDateTime(trip.departure_time)}</Text> : null}
+          <View style={styles.tripHeading}>
+            <View style={styles.vehicleIdentity}><Ionicons accessible={false} color={colors.primary} name="car-outline" size={22} /><Text style={styles.vehicle}>{trip.vehicle || 'Vehicle not assigned'}</Text></View>
+            <StatusBadge status={trip.status} />
           </View>
-          <SemiCircleTripProgress completed={trip.completed_stop_count} total={trip.stop_count} />
+          <View style={styles.overviewDetails}>
+            <View style={styles.tripReference}>
+              <Text style={styles.tripName}>{trip.name}</Text>
+              {trip.departure_time ? <Text style={styles.departure}>Departure · {formatDateTime(trip.departure_time)}</Text> : null}
+            </View>
+            <SemiCircleTripProgress completed={trip.completed_stop_count} total={trip.stop_count} />
+          </View>
         </View>
 
         {trip.offline_status ? <Text accessibilityRole="alert" style={styles.departure}>{trip.offline_status === 'Needs Attention' ? 'Saved actions need attention in Sync Center.' : 'Saved on this phone · awaiting synchronization'}</Text> : null}
-        {trip.actions?.can_start ? <Pressable disabled={actionLoading} onPress={() => void recordAction('start_trip')} style={[styles.primaryAction, actionLoading && styles.actionDisabled]}>
+        {trip.actions?.can_start ? <Pressable accessibilityRole="button" accessibilityState={{ disabled: actionLoading }} disabled={actionLoading} onPress={() => void recordAction('start_trip')} style={[styles.primaryAction, actionLoading && styles.actionDisabled]}>
           <Ionicons color={colors.surface} name="play" size={19} />
           <Text style={styles.primaryActionText}>{actionLoading ? 'Starting trip…' : 'Start trip'}</Text>
         </Pressable> : null}
@@ -95,29 +95,30 @@ export default function DeliveryTripScreen() {
         </Pressable> : null}
         {actionError ? <TaskErrorBanner message={actionError} title="Trip action needs attention" /> : null}
 
-        <View style={styles.sectionHeading}>
-          <View style={styles.headerActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel={mapVisible ? 'Hide trip map' : 'Show trip map'} onPress={() => setMapVisible((visible) => !visible)} style={styles.requestsButton}>
-              <Ionicons color={colors.ink} name="map-outline" size={17} /><Text style={styles.requestsButtonText}>{mapVisible ? 'Hide map' : 'Map'}</Text>
+        <View style={styles.headerActions}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Trip requests" onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/requests` as never)} style={styles.utilityButton}>
+              <Ionicons color={colors.ink} name="documents-outline" size={18} />
+              <Text style={styles.utilityButtonText}>Requests</Text>
             </Pressable>
-            {trip.actions?.can_report_incident ? <Pressable onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/incidents` as never)} style={styles.incidentButton}>
+            {!tripCompleted ? <Pressable accessibilityRole="button" accessibilityLabel="New request" accessibilityState={{ expanded: requestMenuOpen }} onPress={() => setRequestMenuOpen(true)} style={[styles.utilityButton, styles.newRequestButton]}>
+              <Ionicons color={colors.onPrimary} name="add" size={18} />
+              <Text style={[styles.utilityButtonText, styles.newRequestButtonText]}>New request</Text>
+            </Pressable> : null}
+            {trip.actions?.can_report_incident ? <Pressable accessibilityRole="button" accessibilityLabel="Report incident" onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/incidents` as never)} style={styles.utilityButton}>
               <Ionicons color={colors.danger} name="warning-outline" size={17} />
-              <Text style={styles.incidentButtonText}>Incident</Text>
+              <Text style={[styles.utilityButtonText, styles.incidentButtonText]}>Incident</Text>
             </Pressable> : null}
-            <Pressable onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/requests` as never)} style={styles.requestsButton}>
-              <Ionicons color={colors.ink} name="documents-outline" size={17} />
-              <Text style={styles.requestsButtonText}>Requests</Text>
-            </Pressable>
-            {!tripCompleted ? <Pressable onPress={() => setRequestMenuOpen(true)} style={styles.requestButton}>
-              <Ionicons color={colors.surface} name="add" size={18} />
-              <Text style={styles.requestButtonText}>Request</Text>
-            </Pressable> : null}
-          </View>
         </View>
-        {mapVisible ? <TripMap tripName={trip.name} stops={trip.stops} activeStop={currentStop} height={300} /> : null}
+        <View style={styles.sectionHeading}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Stops · {trip.stop_count}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Show trip map" onPress={() => router.push({ pathname: '/trips/[tripName]/map', params: { tripName: trip.name, ...(currentStop ? { focusStop: currentStop } : {}) } } as never)} style={styles.mapButton}>
+            <Ionicons color={colors.muted} name="map-outline" size={18} /><Text style={styles.mapButtonText}>Map</Text>
+          </Pressable>
+        </View>
         {trip.stops.map((stop) => (
           <DeliveryStopCard
             current={stop.name === currentStop}
+            next={stop.name === trip.next_stop && !tripCompleted && !stop.visited}
             key={stop.name}
             onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/${stop.tasks?.some((operation) => operation.task_type !== 'Customer Delivery') ? 'transfers' : 'stops'}/${encodeURIComponent(stop.name)}` as never)}
             stop={stop}
@@ -126,21 +127,28 @@ export default function DeliveryTripScreen() {
       </ScrollView>
       <Modal animationType="fade" onRequestClose={() => setRequestMenuOpen(false)} transparent visible={requestMenuOpen}>
         <SafeAreaProvider><SafeScreen>
-        <Pressable onPress={() => setRequestMenuOpen(false)} style={styles.modalBackdrop}>
-          <Pressable onPress={(event) => event.stopPropagation()} style={styles.requestSheet}>
-            <View style={styles.sheetHandle} />
-            <Text style={styles.sheetTitle}>New request</Text>
-            <Text style={styles.sheetSubtitle}>Choose what you need for {trip.name}.</Text>
-            <Pressable onPress={() => { setRequestMenuOpen(false); router.push(`/trips/${encodeURIComponent(trip.name)}/requests/material-request` as never); }} style={styles.requestOption}>
+        <Pressable accessible={false} onPress={() => setRequestMenuOpen(false)} style={styles.modalBackdrop}>
+          <Pressable accessible={false} accessibilityViewIsModal onPress={(event) => event.stopPropagation()} style={styles.requestSheet}>
+            <View style={styles.sheetHeader}>
+              <Text accessibilityRole="header" style={styles.sheetTitle}>New request</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close new request menu" onPress={() => setRequestMenuOpen(false)} style={styles.sheetClose}>
+                <Ionicons accessible={false} color={colors.ink} name="close" size={22} />
+              </Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled">
+            {!tripCompleted ? <>
+            <Pressable accessibilityRole="button" accessibilityLabel="New material request" onPress={() => { setRequestMenuOpen(false); router.push(`/trips/${encodeURIComponent(trip.name)}/requests/material-request` as never); }} style={styles.requestOption}>
               <View style={styles.requestIcon}><Ionicons color={colors.ink} name="cube-outline" size={22} /></View>
-              <View style={styles.requestCopy}><Text style={styles.requestTitle}>Material Request</Text><Text style={styles.requestDescription}>Request an item for purchase or warehouse issue.</Text></View>
+              <View style={styles.requestCopy}><Text style={styles.requestTitle}>New material request</Text></View>
               <Ionicons color={colors.muted} name="chevron-forward" size={20} />
             </Pressable>
-            <Pressable onPress={() => { setRequestMenuOpen(false); router.push(`/trips/${encodeURIComponent(trip.name)}/requests/expense-claim` as never); }} style={styles.requestOption}>
+            <Pressable accessibilityRole="button" accessibilityLabel="New expense claim" onPress={() => { setRequestMenuOpen(false); router.push(`/trips/${encodeURIComponent(trip.name)}/requests/expense-claim` as never); }} style={styles.requestOption}>
               <View style={styles.requestIcon}><Ionicons color={colors.ink} name="receipt-outline" size={22} /></View>
-              <View style={styles.requestCopy}><Text style={styles.requestTitle}>Expense Claim</Text><Text style={styles.requestDescription}>Record a driver expense against this trip.</Text></View>
+              <View style={styles.requestCopy}><Text style={styles.requestTitle}>New expense claim</Text></View>
               <Ionicons color={colors.muted} name="chevron-forward" size={20} />
             </Pressable>
+            </> : null}
+            </ScrollView>
           </Pressable>
         </Pressable>
         </SafeScreen></SafeAreaProvider>
@@ -151,33 +159,37 @@ export default function DeliveryTripScreen() {
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
-  content: { padding: spacing.xl, paddingBottom: 48, paddingTop: 16 },
-  tripOverview: { alignItems: 'center', flexDirection: 'row', gap: 16, marginTop: spacing.lg },
-  tripDetails: { flex: 1 },
-  tripHeading: { alignItems: 'center', flexDirection: 'row', gap: 8 },
-  tripName: { color: colors.ink, flex: 1, fontFamily: 'Inter_700Bold', fontSize: 17 },
-  vehicle: { color: colors.muted, fontFamily: 'Inter_600SemiBold', fontSize: 13, marginTop: 8 },
-  departure: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 12, lineHeight: 18, marginTop: 5 },
-  sectionHeading: { alignItems: 'center', flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 14, marginTop: spacing.xl },
-  primaryAction: { alignItems: 'center', backgroundColor: colors.ink, borderRadius: 10, flexDirection: 'row', gap: 9, justifyContent: 'center', marginTop: spacing.xl, minHeight: 52 },
+  header: { alignSelf: 'center', maxWidth: 720, paddingHorizontal: 20, paddingVertical: 8, width: '100%' },
+  content: { alignSelf: 'center', maxWidth: 720, padding: 20, paddingBottom: 32, paddingTop: 8, width: '100%' },
+  tripOverview: { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 12, borderWidth: 1, padding: 12 },
+  tripHeading: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
+  vehicleIdentity: { alignItems: 'center', flexDirection: 'row', flexShrink: 1, gap: 8 },
+  tripName: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 13, lineHeight: 20, marginTop: 4 },
+  vehicle: { color: colors.ink, flexShrink: 1, fontFamily: 'Inter_700Bold', fontSize: 20 },
+  departure: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 20, marginTop: 4 },
+  overviewDetails: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 8 },
+  tripReference: { flexBasis: 120, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  sectionHeading: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', marginBottom: 8, marginTop: 8 },
+  sectionTitle: { color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 18 },
+  mapButton: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 48, paddingHorizontal: 8 },
+  mapButtonText: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 14 },
+  primaryAction: { alignItems: 'center', backgroundColor: colors.primary, borderRadius: 8, flexDirection: 'row', gap: 8, justifyContent: 'center', marginTop: 16, minHeight: 52, padding: 12 },
   primaryActionText: { color: colors.surface, fontFamily: 'Inter_600SemiBold', fontSize: 15 },
   actionDisabled: { opacity: 0.55 },
   actionError: { color: colors.danger, fontFamily: 'Inter_500Medium', fontSize: 12, lineHeight: 18, marginTop: 10 },
-  headerActions: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  incidentButton: { alignItems: 'center', borderColor: colors.danger, borderRadius: 99, borderWidth: 1, flexDirection: 'row', gap: 5, minHeight: 38, paddingHorizontal: 12 },
-  incidentButtonText: { color: colors.danger, fontFamily: 'Inter_600SemiBold', fontSize: 12 },
-  requestButton: { alignItems: 'center', backgroundColor: colors.ink, borderRadius: 99, flexDirection: 'row', gap: 4, minHeight: 38, paddingHorizontal: 14 },
-  requestButtonText: { color: colors.surface, fontFamily: 'Inter_600SemiBold', fontSize: 13 },
-  requestsButton: { alignItems: 'center', borderColor: colors.border, borderRadius: 99, borderWidth: 1, flexDirection: 'row', gap: 5, minHeight: 38, paddingHorizontal: 11 },
-  requestsButtonText: { color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 12 },
+  headerActions: { alignItems: 'stretch', flexDirection: 'row', gap: 8, marginTop: 8 },
+  utilityButton: { alignItems: 'center', borderColor: colors.border, borderRadius: 8, borderWidth: 1, flex: 1, flexBasis: 0, gap: 4, justifyContent: 'center', minHeight: 56, minWidth: 0, paddingHorizontal: 4, paddingVertical: 8 },
+  utilityButtonText: { alignSelf: 'stretch', color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 13, textAlign: 'center' },
+  newRequestButton: { backgroundColor: colors.primary, borderColor: colors.primary },
+  newRequestButtonText: { color: colors.onPrimary },
+  incidentButtonText: { color: colors.danger },
   modalBackdrop: { backgroundColor: 'rgba(9, 9, 11, 0.4)', flex: 1, justifyContent: 'flex-end' },
-  requestSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: spacing.xl, paddingBottom: 38 },
-  sheetHandle: { alignSelf: 'center', backgroundColor: colors.border, borderRadius: 99, height: 4, marginBottom: spacing.lg, width: 42 },
+  requestSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '85%', paddingHorizontal: 20, paddingBottom: 20 },
+  sheetHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 },
+  sheetClose: { alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 48 },
   sheetTitle: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 20 },
-  sheetSubtitle: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 13, marginBottom: spacing.lg, marginTop: 6 },
-  requestOption: { alignItems: 'center', borderTopColor: colors.divider, borderTopWidth: 1, flexDirection: 'row', paddingVertical: 16 },
+  requestOption: { alignItems: 'center', borderTopColor: colors.divider, borderTopWidth: 1, flexDirection: 'row', minHeight: 56, paddingVertical: 12 },
   requestIcon: { alignItems: 'center', backgroundColor: colors.background, borderRadius: 12, height: 44, justifyContent: 'center', width: 44 },
   requestCopy: { flex: 1, marginLeft: 13 },
   requestTitle: { color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 14 },
-  requestDescription: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 11, lineHeight: 17, marginTop: 3 },
 });
