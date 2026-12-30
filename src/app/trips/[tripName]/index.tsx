@@ -101,10 +101,10 @@ export default function DeliveryTripScreen() {
               <Text style={styles.utilityButtonText}>Requests</Text>
             </Pressable>
             {!tripCompleted ? <Pressable accessibilityRole="button" accessibilityLabel="New request" accessibilityState={{ expanded: requestMenuOpen }} onPress={() => setRequestMenuOpen(true)} style={[styles.utilityButton, styles.newRequestButton]}>
-              <Ionicons color={colors.onPrimary} name="add" size={18} />
+              <Ionicons color={colors.primary} name="add" size={18} />
               <Text style={[styles.utilityButtonText, styles.newRequestButtonText]}>New request</Text>
             </Pressable> : null}
-            {trip.actions?.can_report_incident ? <Pressable accessibilityRole="button" accessibilityLabel="Report incident" onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/incidents` as never)} style={styles.utilityButton}>
+            {trip.actions?.can_report_incident ? <Pressable accessibilityRole="button" accessibilityLabel="Report incident" onPress={() => router.push(`/trips/${encodeURIComponent(trip.name)}/incidents` as never)} style={[styles.utilityButton, styles.incidentButton]}>
               <Ionicons color={colors.danger} name="warning-outline" size={17} />
               <Text style={[styles.utilityButtonText, styles.incidentButtonText]}>Incident</Text>
             </Pressable> : null}
@@ -180,8 +180,9 @@ const styles = StyleSheet.create({
   headerActions: { alignItems: 'stretch', flexDirection: 'row', gap: 8, marginTop: 8 },
   utilityButton: { alignItems: 'center', borderColor: colors.border, borderRadius: 8, borderWidth: 1, flex: 1, flexBasis: 0, gap: 4, justifyContent: 'center', minHeight: 56, minWidth: 0, paddingHorizontal: 4, paddingVertical: 8 },
   utilityButtonText: { alignSelf: 'stretch', color: colors.ink, fontFamily: 'Inter_600SemiBold', fontSize: 13, textAlign: 'center' },
-  newRequestButton: { backgroundColor: colors.primary, borderColor: colors.primary },
-  newRequestButtonText: { color: colors.onPrimary },
+  newRequestButton: { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+  newRequestButtonText: { color: colors.primary },
+  incidentButton: { backgroundColor: colors.dangerSoft, borderColor: colors.dangerBorder },
   incidentButtonText: { color: colors.danger },
   modalBackdrop: { backgroundColor: 'rgba(9, 9, 11, 0.4)', flex: 1, justifyContent: 'flex-end' },
   requestSheet: { backgroundColor: colors.surface, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '85%', paddingHorizontal: 20, paddingBottom: 20 },

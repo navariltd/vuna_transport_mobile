@@ -252,9 +252,14 @@ test('three equal-width trip actions stay in one row and keep request viewing di
     assert.ok(style.minHeight >= 48);
   }
   const create = button(nodes, 'New request');
-  assert.equal(Object.assign({}, ...create.props.style).backgroundColor, theme.colors.primary);
-  assert.equal(create.props.children[0].props.color, theme.colors.onPrimary);
-  assert.equal(Object.assign({}, ...create.props.children[1].props.style).color, theme.colors.onPrimary);
+  assert.equal(Object.assign({}, ...create.props.style).backgroundColor, theme.colors.primarySoft);
+  assert.equal(Object.assign({}, ...create.props.style).borderColor, theme.colors.primaryBorder);
+  assert.equal(create.props.children[0].props.color, theme.colors.primary);
+  assert.equal(Object.assign({}, ...create.props.children[1].props.style).color, theme.colors.primary);
+  const incident = button(nodes, 'Report incident');
+  assert.equal(Object.assign({}, ...incident.props.style).backgroundColor, theme.colors.dangerSoft);
+  assert.equal(Object.assign({}, ...incident.props.style).borderColor, theme.colors.dangerBorder);
+  assert.equal(Object.assign({}, ...incident.props.children[1].props.style).color, theme.colors.danger);
   requests.props.onPress();
   assert.equal(f.routes.pop(), '/trips/TRIP%2FA/requests');
   assert.equal(button(nodes, 'New material request'), undefined);

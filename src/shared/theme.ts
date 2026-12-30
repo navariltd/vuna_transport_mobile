@@ -17,6 +17,7 @@ export const colors = {
   warningSoft: '#FFF2D8',
   danger: '#A32929',
   dangerSoft: '#FBE8E8',
+  dangerBorder: '#F3C4C4',
 } as const;
 
 export const spacing = {
