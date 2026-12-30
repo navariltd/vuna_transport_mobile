@@ -321,6 +321,126 @@ test('material request preserves an existing queued request instead of replacing
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
+async function profileScreen() {
+  const h = harness();
+  const state = { calls: [], events: [], profile: { linked: true, driver: { name: 'DRIVER-1', full_name: 'A Driver', status: 'Active', cell_number: '0700000000', license_number: 'LIC-1', expiry_date: '2027-12-31', employee_details: { company: 'A company with a long legal name', designation: 'Driver' } } } };
+  const screen = load('src/app/(tabs)/profile.tsx', {
+    ...h.dependencies,
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../../shared/theme': theme,
+    '../../auth/session': { clearSession: async () => { state.events.push('session'); } },
+    '../../offline/cache': { clearCurrentOfflineCache: async () => { state.events.push('cache'); if (state.logoutError) throw Error(state.logoutError); } },
+    '../../offline/components': { ConnectivityBadge: 'ConnectivityBadge' },
+    '../../offline/profile_repository': { loadDriverProfile: async (...args) => { state.calls.push(args); if (state.error) throw Error(state.error); return { data: state.profile }; } },
+    '../../storage/onboarding': { getOnboardingRecord: async () => ({ siteUrl: 'https://private.example', installationId: 'INSTALL', deviceIdentifier: 'PHONE' }) },
+    '../../features/appUpdates/AppUpdateCard': { AppUpdateCard: 'AppUpdateCard' },
+    '../../features/settings/ChangeSite': { ChangeSite: 'ChangeSite' },
+  }).default;
+  return { state, routes: h.routes, render: () => h.render(screen) };
+}
+
+test('compact Profile preserves driver details and private site handling, and pulls fresh profile data', async () => {
+  const f = await profileScreen();
+  let nodes = await f.render();
+  assert.match(text(nodes), /A Driver/);
+  assert.match(text(nodes), /DRIVER-1/);
+  assert.match(text(nodes), /A company with a long legal name/);
+  assert.match(text(nodes), /0700000000|LIC-1|2027-12-31/);
+  assert.doesNotMatch(text(nodes), /Your ERPNext Driver profile|https:\/\/private.example/);
+  assert.ok(nodes.some(node => node.type === 'AppUpdateCard'));
+  assert.equal(nodes.find(node => node.type === 'ChangeSite').props.siteUrl, 'https://private.example');
+  const company = nodes.find(node => node.type === 'Text' && node.props.children === 'A company with a long legal name');
+  assert.equal(company.props.numberOfLines, undefined);
+  nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.onRefresh();
+  nodes = await f.render();
+  assert.deepEqual(f.state.calls.at(-1), ['INSTALL', 'PHONE', true]);
+  button(nodes, 'Legal notices').props.onPress();
+  assert.deepEqual(f.routes, ['/legal']);
+  nodes.find(node => node.type === 'ChangeSite').props.onBusyChange(true);
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Log out').props.disabled, true);
+});
+
+test('Profile shows refresh failures without hiding cached identity, and clears a newly unlinked driver', async () => {
+  const f = await profileScreen();
+  let nodes = await f.render();
+  f.state.error = 'Could not refresh profile';
+  nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.onRefresh();
+  nodes = await f.render();
+  assert.match(text(nodes), /Could not refresh profile/);
+  assert.match(text(nodes), /A Driver/);
+  f.state.error = ''; f.state.profile = { linked: false };
+  nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.onRefresh();
+  nodes = await f.render();
+  assert.match(text(nodes), /No driver profile is linked/);
+  assert.doesNotMatch(text(nodes), /A Driver|DRIVER-1/);
+});
+
+test('Profile logout preserves cleanup order and stays signed in when cleanup fails', async () => {
+  const f = await profileScreen();
+  let nodes = await f.render();
+  f.state.logoutError = 'Could not clear saved data';
+  await button(nodes, 'Log out').props.onPress();
+  nodes = await f.render();
+  assert.match(text(nodes), /Could not clear saved data/);
+  assert.deepEqual(f.state.events, ['cache']);
+  assert.deepEqual(f.routes, []);
+  f.state.logoutError = '';
+  await button(nodes, 'Log out').props.onPress();
+  await f.render();
+  assert.deepEqual(f.state.events, ['cache', 'cache', 'session']);
+  assert.deepEqual(f.routes, ['/login']);
+});
+
+test('compact update row preserves checking, installation and busy-state behaviour', async () => {
+  const h = harness(), calls = [];
+  const state = { status: 'idle', supported: true, release: null, error: '', check: async manual => calls.push(['check', manual]), install: async () => calls.push(['install']) };
+  const { AppUpdateCard } = load('src/features/appUpdates/AppUpdateCard.tsx', {
+    ...h.dependencies,
+    'expo-application': { nativeApplicationVersion: '1.2.0', nativeBuildVersion: '1002000' },
+    '../../shared/theme': theme,
+    './AppUpdateProvider': { useAppUpdate: () => state },
+  });
+  const render = () => h.render(() => AppUpdateCard({ compact: true }));
+  let nodes = await render();
+  assert.match(text(nodes), /1\.2\.0\s+· build 1002000/);
+  button(nodes, 'Check for updates').props.onPress();
+  assert.deepEqual(calls, [['check', true]]);
+  state.status = 'checking'; nodes = await render();
+  assert.equal(button(nodes, 'Checking…').props.disabled, true);
+  state.status = 'ready'; state.release = { versionName: '1.3.0' }; nodes = await render();
+  button(nodes, 'Install update').props.onPress();
+  assert.deepEqual(calls.at(-1), ['install']);
+  assert.match(text(nodes), /Version\s+1\.3\.0\s+ready to install/);
+  state.status = 'error'; state.error = 'Could not check for updates'; nodes = await render();
+  assert.match(text(nodes), /Could not check for updates/);
+  assert.equal(button(nodes, 'Retry update check').props.disabled, false);
+  state.supported = false; nodes = await render();
+  assert.equal(button(nodes, 'App updates unavailable').props.disabled, true);
+});
+
+test('settings-style Change Site still requires confirmation and locks while switching', async () => {
+  const h = harness(), state = { changes: [], busy: [] };
+  const { ChangeSite } = load('src/features/settings/ChangeSite.tsx', {
+    ...h.dependencies,
+    'react-native': { ...native, Alert: { alert: (...args) => { state.alert = args; } } },
+    '../../auth/change_site': { changeSite: async site => { state.changes.push(site); } },
+    '../../shared/theme': theme,
+  });
+  const render = () => h.render(() => ChangeSite({ siteUrl: 'https://private.example', variant: 'settings', onBusyChange: value => state.busy.push(value) }));
+  let nodes = await render();
+  assert.doesNotMatch(text(nodes), /private.example/);
+  button(nodes, 'Change site').props.onPress();
+  assert.equal(state.changes.length, 0);
+  assert.equal(state.alert[0], 'Change connected site?');
+  nodes = await render();
+  assert.equal(button(nodes, 'Change site').props.disabled, true);
+  state.alert[2].find(action => action.text === 'Cancel').onPress();
+  nodes = await render();
+  assert.equal(button(nodes, 'Change site').props.disabled, false);
+  assert.deepEqual(state.busy, [true, false]);
+});
+
 test('offline gate shows only a neutral check until access resolves, then a concise primary sign-in action', async () => {
   const h = harness(), state = { clears: 0 };
   const checking = { checking: true, locked: true, workspace: null };

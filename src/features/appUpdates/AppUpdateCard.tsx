@@ -1,13 +1,23 @@
 import * as Application from 'expo-application';
+import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../../shared/theme';
 import { useAppUpdate } from './AppUpdateProvider';
 
-export function AppUpdateCard() {
+export function AppUpdateCard({ compact = false }: { compact?: boolean }) {
   const { release, status, error, supported, check, install } = useAppUpdate();
   const busy = ['checking', 'downloading', 'verifying', 'installing'].includes(status);
   const labels = { idle: 'Check for updates', checking: 'Checking…', current: 'You are up to date', downloading: 'Downloading update…', verifying: 'Verifying update…', ready: 'Install update', installing: 'Opening installer…', error: 'Retry update check' };
+  if (compact) return <View>
+    <Pressable accessibilityRole="button" accessibilityLabel={supported ? labels[status] : 'App updates unavailable'} disabled={busy || !supported} onPress={() => { void (status === 'ready' ? install() : check(true)); }} style={[styles.compactRow, busy && styles.disabled]}>
+      <View style={styles.compactIcon}><Ionicons name="refresh-outline" size={18} color={status === 'ready' ? colors.primary : colors.muted} /></View>
+      <View style={styles.compactCopy}><Text style={[styles.compactTitle, status === 'ready' && styles.readyText]}>{supported ? labels[status] : 'App updates'}</Text><Text style={styles.compactMeta}>{Application.nativeApplicationVersion || 'Development build'}{Application.nativeBuildVersion ? ' · build ' + Application.nativeBuildVersion : ''}</Text></View>
+      <Ionicons name="chevron-forward" size={16} color={colors.faint} />
+    </Pressable>
+    {release ? <Text style={styles.compactNote}>Version {release.versionName} {status === 'ready' ? 'ready to install' : 'available'}</Text> : null}
+    {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+  </View>;
   return <View style={styles.card}>
     <Text style={styles.heading}>App updates</Text>
     <Text style={styles.body}>{Application.nativeApplicationVersion || 'Development build'}{Application.nativeBuildVersion ? ' · build ' + Application.nativeBuildVersion : ''}</Text>
@@ -42,6 +52,10 @@ export function AppUpdatePrompt() {
 }
 
 const styles = StyleSheet.create({
+  compactRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
+  compactIcon: { height: 28, width: 28, alignItems: 'center', justifyContent: 'center' },
+  compactCopy: { flex: 1, gap: 4 }, compactTitle: { color: colors.ink, fontFamily: 'Inter_400Regular', fontSize: 13 }, compactMeta: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 11 },
+  compactNote: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 12, marginVertical: 8, marginLeft: 44 }, readyText: { color: colors.primary },
   card: { marginTop: 24, paddingTop: 16, gap: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   checkButton: { minHeight: 44, alignSelf: 'stretch', justifyContent: 'center', paddingRight: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   checkText: { color: colors.ink, fontSize: 13, fontWeight: '500' },
