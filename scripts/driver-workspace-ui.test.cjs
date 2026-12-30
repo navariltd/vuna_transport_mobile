@@ -321,6 +321,116 @@ test('material request preserves an existing queued request instead of replacing
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
+function syncCenter({ offline = false, operations = [], download = { data_complete: true } } = {}) {
+  const h = harness();
+  const state = { offline, operations, download, scope: 'site|driver', syncs: 0, retries: [], updates: [], clears: 0, activity: { isDownloading: false, isSyncing: false }, reads: 0 };
+  const screen = load('src/app/sync-center.tsx', {
+    ...h.dependencies,
+    react: { ...h.dependencies.react, useMemo: callback => callback() },
+    'expo-router': { ...h.dependencies['expo-router'], router: { push: route => h.routes.push(route) } },
+    'react-native': { ...native, Alert: { alert: (...args) => { state.alert = args; } } },
+    '../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../features/trips/components': h.components,
+    '../offline/connectivity': { useConnectivity: () => ({ isOffline: state.offline }) },
+    '../offline/outbox': {
+      getOfflineOperations: async () => { state.reads++; return state.operations; },
+      clearCompletedOfflineOperations: async () => { state.clears++; state.operations = state.operations.filter(row => row.status !== 'Completed'); },
+      updateOfflineOperation: async (...args) => { state.updates.push(args); },
+    },
+    '../offline/sync': {
+      synchronizePendingOperations: async () => { state.syncs++; if (state.syncHook) await state.syncHook(); },
+      synchronizeOfflineOperation: async id => { state.retries.push(id); },
+    },
+    '../shared/theme': theme,
+    '../offline/cache': { getOfflineScope: async () => state.scope, getCachedValue: async () => ({ value: state.download }) },
+    '../offline/sync_activity': { getSyncActivity: () => state.activity, subscribeToSyncActivity: callback => { state.changed = callback; return () => {}; } },
+  }).default;
+  return { state, routes: h.routes, render: () => h.render(screen) };
+}
+const syncOperation = (id, status, extra = {}) => ({ scope: 'site|driver', operationId: id, operationType: 'create_material_request', entityKey: 'TRIP/A', payload: { tripName: 'TRIP/A', server_result: { doctype: 'Material Request', name: 'MR-' + id } }, status, attemptCount: 1, updatedAt: '2026-12-30T10:00:00Z', ...extra });
+
+test('Sync Center collapses completed work and uses actual document references and shared request review', async () => {
+  const f = syncCenter({ operations: [syncOperation('DONE', 'Completed')] });
+  let nodes = await f.render();
+  assert.match(text(nodes), /All synced/);
+  assert.equal(button(nodes, 'Sync now'), undefined);
+  assert.doesNotMatch(text(nodes), /MR-DONE|No saved submissions|attempt/);
+  assert.equal(button(nodes, 'Completed history').props.accessibilityState.expanded, false);
+  button(nodes, 'Completed history').props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /MR-DONE/);
+  assert.equal(nodes.find(node => node.type === 'Text' && node.props.children === 'MR-DONE').props.numberOfLines, undefined);
+  assert.equal(button(nodes, 'Retry MR-DONE'), undefined);
+  button(nodes, 'Review MR-DONE').props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.routes)), [{ pathname: '/requests/[doctype]/[name]', params: { doctype: 'Material Request', name: 'MR-DONE' } }]);
+});
+
+test('Sync Center puts problems before waiting work and coalesces duplicate sync/retry taps', async () => {
+  const f = syncCenter({ operations: [syncOperation('DONE', 'Completed'), syncOperation('WAIT', 'Pending'), syncOperation('FAIL', 'Failed', { lastError: 'Warehouse unavailable' })] });
+  let nodes = await f.render();
+  assert.ok(text(nodes).indexOf('MR-FAIL') < text(nodes).indexOf('MR-WAIT'));
+  assert.match(text(nodes), /Warehouse unavailable/);
+  assert.doesNotMatch(text(nodes), /MR-DONE/);
+  let finish; f.state.syncHook = () => new Promise(resolve => { finish = resolve; });
+  button(nodes, 'Sync now').props.onPress(); button(nodes, 'Sync now').props.onPress();
+  button(nodes, 'Retry MR-FAIL').props.onPress();
+  assert.equal(f.state.syncs, 1);
+  assert.equal(f.state.retries.length, 0);
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Sync now').props.disabled, true);
+  assert.equal(button(nodes, 'Retry MR-FAIL').props.disabled, true);
+  finish(); nodes = await f.render();
+  assert.equal(button(nodes, 'Sync now').props.disabled, false);
+});
+
+test('offline Sync Center retains review and error details without enabling network writes', async () => {
+  const f = syncCenter({ offline: true, operations: [syncOperation('FAIL', 'Needs Attention', { lastError: 'Delivery Note was cancelled' })] });
+  const nodes = await f.render();
+  assert.match(text(nodes), /Offline|Delivery Note was cancelled/);
+  assert.equal(button(nodes, 'Sync now'), undefined);
+  assert.equal(button(nodes, 'Retry MR-FAIL').props.disabled, true);
+  assert.ok(button(nodes, 'Review MR-FAIL'));
+  assert.equal(f.state.syncs, 0);
+  assert.equal(f.state.updates.length, 0);
+});
+
+test('Sync Center preserves download diagnostics and reflects background transfer events without polling', async () => {
+  const f = syncCenter({ download: { data_complete: false, issues: [{ reference: 'DN-1', message: 'Could not download items' }], action_issues: [{ reference: 'Trip options', message: 'Could not download incident choices' }] } });
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /All synced/);
+  assert.match(text(nodes), /Offline download incomplete|Could not download items|Could not download incident choices/);
+  f.state.activity = { isDownloading: true, isSyncing: false }; f.state.changed(); nodes = await f.render();
+  assert.match(text(nodes), /Downloading…/);
+  const reads = f.state.reads; await new Promise(setImmediate);
+  assert.equal(f.state.reads, reads);
+  f.state.activity = { isDownloading: false, isSyncing: false }; f.state.download = { data_complete: true }; f.state.changed(); nodes = await f.render();
+  assert.match(text(nodes), /All synced/);
+});
+
+test('completed-history clearing requires confirmation and never removes waiting work', async () => {
+  const f = syncCenter({ operations: [syncOperation('DONE', 'Completed'), syncOperation('WAIT', 'Pending')] });
+  let nodes = await f.render(); button(nodes, 'Completed history').props.onPress(); nodes = await f.render();
+  button(nodes, 'Clear completed history').props.onPress();
+  assert.equal(f.state.clears, 0);
+  assert.equal(f.state.alert[0], 'Clear completed history?');
+  assert.ok(f.state.alert[2].some(action => action.text === 'Cancel'));
+  await f.state.alert[2].find(action => action.text === 'Clear').onPress(); nodes = await f.render();
+  assert.equal(f.state.clears, 1);
+  assert.deepEqual(f.state.operations.map(row => row.operationId), ['WAIT']);
+  assert.match(text(nodes), /MR-WAIT/);
+});
+
+test('Sync Center retains sync failures after reloading and rejects retrying another account’s operation', async () => {
+  const f = syncCenter({ operations: [syncOperation('WAIT', 'Pending')] });
+  f.state.syncHook = async () => { throw Error('Server unavailable'); };
+  let nodes = await f.render(); button(nodes, 'Sync now').props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /Server unavailable/);
+  f.state.scope = 'other-site|other-driver';
+  button(nodes, 'Retry MR-WAIT').props.onPress(); await f.render();
+  assert.equal(f.state.updates.length, 0);
+  assert.equal(f.state.retries.length, 0);
+  assert.match(f.state.alert[1], /account changed/);
+});
+
 function incidentsScreen({ offline = false, pending = null, operationId } = {}) {
   const h = harness();
   const state = { offline, pending, saves: [], resolves: [], reads: [], session: {}, data: {
