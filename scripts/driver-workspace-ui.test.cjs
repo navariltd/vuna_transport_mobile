@@ -98,6 +98,210 @@ async function dashboard({ trips = [], offline = false, error = '', linked = tru
   return { ...h, state, render: () => h.render(screen) };
 }
 const text = nodes => nodes.filter(node => node.type === 'Text').map(node => node.props.children).flat().join(' ');
+
+test('shared request screens support pull refresh without remounting form content or duplicate requests', async () => {
+  const h = harness();
+  let calls = 0, finish;
+  const components = load('src/features/requests/components.tsx', {
+    ...h.dependencies,
+    'react-native': { ...native, Platform: { OS: 'android' }, RefreshControl: 'RefreshControl' },
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../trips/components': { ScreenHeader: 'Header', StateView: 'StateView' },
+    '../../shared/theme': theme,
+  });
+  const props = { title: 'Request', children: jsx('Text', { children: 'Draft preserved' }), footer: jsx('Text', { children: 'Pinned action' }), onRefresh: () => { calls++; return new Promise(resolve => { finish = resolve; }); } };
+  const render = () => h.render(() => components.RequestScreen(props));
+  let nodes = await render();
+  const keyboardLayout = nodes.find(node => node.type === 'KeyboardAvoidingView');
+  assert.equal(keyboardLayout.props.children[0].type, 'ScrollView');
+  assert.equal(keyboardLayout.props.children[1].props.children.props.children, 'Pinned action');
+  const primaryAction = components.SubmitButton({ label: 'Submit', pinned: true, onPress() {} });
+  assert.equal(primaryAction.props.style[1].backgroundColor, theme.colors.primary);
+  assert.equal(primaryAction.props.style[1].marginTop, 0);
+  const refresh = nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.onRefresh;
+  refresh(); refresh();
+  nodes = await render();
+  assert.equal(calls, 1);
+  assert.equal(nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.refreshing, true);
+  assert.match(text(nodes), /Draft preserved/);
+  finish();
+  nodes = await render();
+  assert.equal(nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.refreshing, false);
+  assert.match(text(nodes), /Draft preserved/);
+});
+
+async function materialRequestForm({ purposes = ['Purchase', 'Material Issue'], pending = null, limit = 20 } = {}) {
+  const h = harness();
+  const saved = [];
+  const state = { items: [{ name: 'GLOVES', item_name: 'Work gloves', stock_uom: 'Pair' }, { name: 'SOAP', item_name: 'Soap', stock_uom: 'Pcs' }], calls: [] };
+  const picker = load('src/features/requests/material_item_picker.tsx', {
+    ...h.dependencies,
+    'react-native': { ...native, Platform: { OS: 'android' }, FlatList: ({ data, renderItem, ListEmptyComponent, onRefresh, refreshing, numColumns, columnWrapperStyle }) => jsx('Catalogue', { onRefresh, refreshing, numColumns, columnWrapperStyle, children: data.length ? data.map(item => renderItem({ item })) : ListEmptyComponent }) },
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../../shared/theme': theme,
+  });
+  const screen = load('src/app/trips/[tripName]/requests/material-request.tsx', {
+    ...h.dependencies,
+    '../../../../features/requests/material_item_picker': picker,
+    '../../../../shared/theme': theme,
+    '../../../../features/requests/driver_action_result': { DriverActionResult: 'DriverActionResult' },
+    '../../../../features/requests/components': {
+      RequestScreen: ({ children, error, onRefresh, footer }) => jsx('RequestScreen', { onRefresh, children: [jsx('Text', { children: error }), children, footer] }),
+      FieldError: ({ message }) => jsx('Text', { children: message }),
+      OptionList: 'OptionList', SubmitButton: 'SubmitButton',
+      requestStyles: {},
+    },
+    '../../../../offline/driver_request_repository': {
+      pendingDriverAction: async () => pending,
+      reviewDriverAction: async () => pending,
+      loadDriverMaterialOptions: async (...args) => { state.calls.push(args); return ({
+        setup: { permissions: { material_request: true }, warehouses: [{ name: 'WH', warehouse_name: 'Store' }] },
+        items: [...state.items],
+        policy: { offline_allowed: true, purposes, max_items: limit },
+      }); },
+      saveDriverAction: async (...args) => { saved.push(args); return { operationId: 'OP' }; },
+    },
+  }).default;
+  return { saved, state, render: () => h.render(screen) };
+}
+
+test('picker opening and pull refresh load fresh choices without clearing quantities or request remarks', async () => {
+  const f = await materialRequestForm();
+  let nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.multiline).props.onChangeText('Keep my draft');
+  f.state.items.push({ name: 'NEW', stock_uom: 'Pcs' });
+  button(nodes, 'Select request items').props.onPress();
+  nodes = await f.render();
+  assert.deepEqual(f.state.calls.at(-1), ['TRIP/A', true]);
+  assert.ok(button(nodes, 'Add NEW'));
+  assert.equal(nodes.find(node => node.type === 'Catalogue').props.numColumns, 2);
+  assert.equal(nodes.find(node => node.type === 'Catalogue').props.columnWrapperStyle.justifyContent, 'space-between');
+  button(nodes, 'Add GLOVES').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Quantity for GLOVES').props.onChangeText('2.5');
+  nodes = await f.render();
+  nodes.find(node => node.type === 'Catalogue').props.onRefresh();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Quantity for GLOVES').props.value, '2.5');
+  nodes.find(node => node.type === 'Pressable' && node.props.children?.[0]?.props?.children === 'Confirm items').props.onPress();
+  nodes = await f.render();
+  await nodes.find(node => node.type === 'RequestScreen').props.onRefresh();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'TextInput' && node.props.multiline).props.value, 'Keep my draft');
+  assert.ok(button(nodes, 'Remove GLOVES'));
+  assert.equal(f.saved.length, 0);
+});
+
+test('material request asks only for items, quantities and remarks, defaulting due dates at submission', async () => {
+  const f = await materialRequestForm();
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Purpose|purchasing support|Choices downloaded|Save on this device|Source warehouse|DUE DATE|DESCRIPTION/);
+  assert.equal(nodes.filter(node => node.type === 'OptionList').length, 0);
+  assert.equal(nodes.find(node => node.type === 'SubmitButton').props.label, 'Submit');
+  assert.equal(nodes.find(node => node.type === 'SubmitButton').props.pinned, true);
+  await nodes.find(node => node.type === 'SubmitButton').props.onPress();
+  nodes = await f.render();
+  assert.match(text(nodes), /Select at least one item/);
+  assert.equal(f.saved.length, 0);
+  button(nodes, 'Select request items').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Add GLOVES').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Quantity for GLOVES').props.onChangeText('2');
+  nodes = await f.render();
+  nodes.find(node => node.type === 'Pressable' && node.props.children?.[0]?.props?.children === 'Confirm items').props.onPress();
+  nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'Modal'), false);
+  assert.equal(f.saved.length, 0, 'confirming items never submits the request');
+  nodes.find(node => node.type === 'TextInput' && node.props.multiline).props.onChangeText('Supplies for the trip');
+  nodes = await f.render();
+  await nodes.find(node => node.type === 'SubmitButton').props.onPress();
+  assert.equal(f.saved.length, 1);
+  const [type, tripName, payload] = f.saved[0];
+  assert.equal(type, 'create_material_request');
+  assert.equal(tripName, 'TRIP/A');
+  assert.equal(payload.purpose, 'Material Issue');
+  assert.equal('warehouse' in payload, false);
+  assert.equal('description' in payload.items[0], false);
+  assert.equal(payload.remarks, 'Supplies for the trip');
+  const today = new Date();
+  const expected = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  assert.equal(payload.items[0].schedule_date, expected);
+  assert.equal(payload.items[0].item_code, 'GLOVES');
+  assert.equal(payload.items[0].qty, 2);
+});
+
+test('item picker searches the authorized catalogue, enforces the selection limit and rejects invalid quantities', async () => {
+  const f = await materialRequestForm({ limit: 1 });
+  let nodes = await f.render();
+  button(nodes, 'Select request items').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Add GLOVES').props.onPress();
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Add SOAP').props.disabled, true);
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Search request items').props.onChangeText('soap');
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Increase GLOVES'), undefined);
+  assert.ok(button(nodes, 'Add SOAP'));
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Search request items').props.onChangeText('');
+  nodes = await f.render();
+  button(nodes, 'Cart, 1 items').props.onPress();
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Add SOAP'), undefined);
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Quantity for GLOVES').props.onChangeText('0');
+  nodes = await f.render();
+  nodes.find(node => node.type === 'Pressable' && node.props.children?.[0]?.props?.children === 'Confirm items').props.onPress();
+  nodes = await f.render();
+  assert.match(text(nodes), /quantity greater than zero/);
+  assert.ok(nodes.find(node => node.type === 'Modal'));
+  assert.equal(f.saved.length, 0);
+});
+
+test('hardware Back cancels cart edits without changing confirmed items or remarks', async () => {
+  const f = await materialRequestForm();
+  let nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.multiline).props.onChangeText('Keep this remark');
+  button(nodes, 'Select request items').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Add GLOVES').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'Pressable' && node.props.children?.[0]?.props?.children === 'Confirm items').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Select request items').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Increase GLOVES').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'Modal').props.onRequestClose();
+  nodes = await f.render();
+  button(nodes, 'Select request items').props.onPress();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Quantity for GLOVES').props.value, '1');
+  nodes.find(node => node.type === 'Modal').props.onRequestClose();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'TextInput' && node.props.multiline).props.value, 'Keep this remark');
+  button(nodes, 'Remove GLOVES').props.onPress();
+  nodes = await f.render();
+  assert.match(text(nodes), /Choose items for this request/);
+  assert.equal(f.saved.length, 0);
+});
+
+test('material request does not bypass a downloaded policy that only allows Purchase', async () => {
+  const f = await materialRequestForm({ purposes: ['Purchase'] });
+  const nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'SubmitButton'), false);
+  assert.match(text(nodes), /Request options are unavailable/);
+  assert.equal(f.saved.length, 0);
+});
+
+test('material request preserves an existing queued request instead of replacing its purpose', async () => {
+  const pending = { operationId: 'OLD', payload: { purpose: 'Purchase' } };
+  const f = await materialRequestForm({ pending });
+  const nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'DriverActionResult').props.saved, pending);
+  assert.equal(nodes.some(node => node.type === 'SubmitButton'), false);
+  assert.equal(f.saved.length, 0);
+  assert.equal(pending.payload.purpose, 'Purchase');
+});
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
 async function stopActionsScreen({ pending = {}, statuses = ['Ready', 'Ready'] } = {}) {

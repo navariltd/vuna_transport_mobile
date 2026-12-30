@@ -2,7 +2,7 @@ import { callMobileMethod } from '../../auth/session';
 import { getOnboardingRecord } from '../../storage/onboarding';
 import type { CreatedMobileRequest, MaterialRequestItemOption, MobileRequestDetail, MobileRequestHistoryItem, MobileRequestSetup } from './types';
 
-/** Download only during an authorized trip-package sync. */
+/** Refresh authorized choices for a trip package or its request picker. */
 export async function getDriverOfflineActionSetup(tripName: string): Promise<import('./types').DriverOfflineActionSetup> {
   return callMobileMethod(
     'vuna_transport.api.get_mobile_trip_offline_action_setup',

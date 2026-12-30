@@ -1,8 +1,8 @@
 import { SafeScreen } from '../../shared/safe_screen';
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useEffect, useRef } from 'react';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
 import type { ScrollViewInstance } from 'react-native';
 import { ScreenHeader, StateView } from '../trips/components';
 import { colors, radius, spacing } from '../../shared/theme';
@@ -10,18 +10,32 @@ import { colors, radius, spacing } from '../../shared/theme';
 export function RequestScreen({
   children,
   error,
+  footer,
   keyboardScrollOffset = 0,
   loading,
+  onRefresh,
   title,
 }: {
   children: ReactNode;
   error?: string;
+  footer?: ReactNode;
   keyboardScrollOffset?: number;
   loading?: boolean;
+  onRefresh?: () => Promise<unknown>;
   title: string;
 }) {
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollYRef = useRef(0);
+  const refreshInFlight = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState('');
+  const refresh = async () => {
+    if (!onRefresh || refreshInFlight.current) return;
+    refreshInFlight.current = true; setRefreshing(true); setRefreshError('');
+    try { await onRefresh(); }
+    catch (exception) { setRefreshError(exception instanceof Error ? exception.message : 'Could not refresh. Try again.'); }
+    finally { refreshInFlight.current = false; setRefreshing(false); }
+  };
 
   useEffect(() => {
     if (error) requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: true }));
@@ -42,19 +56,22 @@ export function RequestScreen({
 
   return <SafeScreen style={styles.screen}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.screen}>
     <ScrollView
+      style={styles.scroll}
       automaticallyAdjustKeyboardInsets
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, footer ? styles.contentWithFooter : undefined]}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
+      refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => { void refresh(); }} colors={[colors.primary]} tintColor={colors.primary} /> : undefined}
       onScroll={(event) => { scrollYRef.current = event.nativeEvent.contentOffset.y; }}
       ref={scrollRef}
       scrollEventThrottle={16}
     >
       <ScreenHeader back title={title} />
-      {error ? <TaskErrorBanner message={error} /> : null}
+      {error || refreshError ? <TaskErrorBanner message={error || refreshError} /> : null}
       {children}
     </ScrollView>
+    {footer ? <View style={styles.footer}>{footer}</View> : null}
   </KeyboardAvoidingView></SafeScreen>;
 }
 
@@ -100,8 +117,8 @@ export function OptionList({
   })}</View>;
 }
 
-export function SubmitButton({ label, loading, onPress }: { label: string; loading?: boolean; onPress: () => void }) {
-  return <Pressable disabled={loading} onPress={onPress} style={[styles.submit, loading && styles.disabled]}>
+export function SubmitButton({ label, loading, onPress, pinned = false }: { label: string; loading?: boolean; onPress: () => void; pinned?: boolean }) {
+  return <Pressable accessibilityRole="button" disabled={loading} onPress={onPress} style={[styles.submit, pinned && styles.pinnedSubmit, loading && styles.disabled]}>
     {loading ? <ActivityIndicator color={colors.surface} /> : <><Text style={styles.submitText}>{label}</Text><Ionicons color={colors.surface} name="arrow-forward" size={19} /></>}
   </Pressable>;
 }
@@ -120,7 +137,10 @@ export const requestStyles = StyleSheet.create({
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background, flex: 1 },
+  scroll: { flex: 1 },
   content: { flexGrow: 1, padding: spacing.xl, paddingBottom: 48, paddingTop: 16 },
+  contentWithFooter: { paddingBottom: spacing.md },
+  footer: { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, padding: spacing.md },
   errorBanner: { alignItems: 'flex-start', backgroundColor: colors.dangerSoft, borderColor: '#E7B6B6', borderRadius: radius.md, borderWidth: 1, flexDirection: 'row', gap: 10, marginTop: spacing.lg, padding: 14 },
   errorIcon: { alignItems: 'center', backgroundColor: colors.surface, borderRadius: 99, height: 32, justifyContent: 'center', width: 32 },
   errorCopy: { flex: 1 },
@@ -138,6 +158,7 @@ const styles = StyleSheet.create({
   optionDetail: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 11, marginTop: 3 },
   optionDetailActive: { color: colors.border },
   submit: { alignItems: 'center', backgroundColor: colors.ink, borderRadius: radius.sm, flexDirection: 'row', gap: 10, justifyContent: 'center', marginTop: spacing.xl, minHeight: 54 },
+  pinnedSubmit: { backgroundColor: colors.primary, marginTop: 0 },
   submitText: { color: colors.surface, fontFamily: 'Inter_600SemiBold', fontSize: 15 },
   disabled: { opacity: 0.6 },
 });

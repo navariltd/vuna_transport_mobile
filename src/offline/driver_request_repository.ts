@@ -1,4 +1,4 @@
-import { getSession } from '../auth/session';
+import { getSession, isConnectivityFailure } from '../auth/session';
 import { getDriverOfflineActionSetup } from '../features/requests/api';
 import type { MaterialRequestItemOption, MobileRequestSetup } from '../features/requests/types';
 import { getTripIncidents } from '../features/trips/api';
@@ -27,7 +27,7 @@ export const DRIVER_CHOICES_NOTE = 'Choices downloaded for this trip only. Sync 
 
 const namespace = 'driver-action-options';
 
-/** Called only by the authorized trip-package download. Never broaden this to arbitrary item searches. */
+/** Download scoped authorized choices, never an arbitrary inventory search. */
 export async function downloadDriverActionOptions(tripName: string, expectedScope: string | null): Promise<string[]> {
   await assertOwner(expectedScope);
   if (!await getSession()) throw new Error('Sign in online to download request options.');
@@ -38,17 +38,10 @@ export async function downloadDriverActionOptions(tripName: string, expectedScop
       await setCachedValue(namespace, `incidents:${tripName}`, data, expectedScope);
     })(),
     (async () => {
-      const result = await getDriverOfflineActionSetup(tripName);
-      if (result.version !== 1 || result.trip.name !== tripName) throw new Error('Unsupported or mismatched driver action options. Update the app and sync again.');
-      const setup = result.request_setup;
-      const policy = result.policy.material_request;
-      const options: MaterialActionOptions = {
-        setup, items: result.material_items_complete || result.material_items_partial ? boundedItems(result.material_items, 1000) : [],
-        incomplete: !result.material_items_complete || !result.warehouses_complete, policy,
-      };
-      await setCachedValue(namespace, `material:${tripName}`, options, expectedScope);
+      const options = await downloadMaterialOptions(tripName, expectedScope);
+      const { setup, policy } = options;
       if (setup.permissions.material_request && options.incomplete) warnings.push(policy.offline_allowed
-        ? 'Material requests use only the downloaded authorized items and warehouses.'
+        ? 'Material requests use only the downloaded authorized items.'
         : 'Material requests are unavailable offline because their required options are not available.');
     })(),
   ]);
@@ -74,11 +67,55 @@ async function downloaded<T>(key: string): Promise<T> {
   return saved.value;
 }
 
-export function loadDriverIncidents(tripName: string) {
-  return downloaded<MobileTripIncidents>(`incidents:${tripName}`);
+export function loadDriverIncidents(tripName: string, refresh = false) {
+  const key = `incidents:${tripName}`;
+  return refresh ? refreshDownloaded(key, async (scope) => {
+    const data = await getTripIncidents(tripName);
+    await assertOwner(scope);
+    await setCachedValue(namespace, key, data, scope);
+    return data;
+  }) : downloaded<MobileTripIncidents>(key);
 }
-export function loadDriverMaterialOptions(tripName: string) {
-  return downloaded<MaterialActionOptions>(`material:${tripName}`);
+async function downloadMaterialOptions(tripName: string, expectedScope: string | null): Promise<MaterialActionOptions> {
+  await assertOwner(expectedScope);
+  const result = await getDriverOfflineActionSetup(tripName);
+  await assertOwner(expectedScope);
+  if (result.version !== 1 || result.trip.name !== tripName) throw new Error('Unsupported or mismatched driver action options. Update the app and try again.');
+  const options: MaterialActionOptions = {
+    setup: result.request_setup,
+    items: result.material_items_complete || result.material_items_partial ? boundedItems(result.material_items, 1000) : [],
+    incomplete: !result.material_items_complete,
+    policy: result.policy.material_request,
+  };
+  await setCachedValue(namespace, `material:${tripName}`, options, expectedScope);
+  await assertOwner(expectedScope);
+  return options;
+}
+
+export async function loadDriverMaterialOptions(tripName: string, refresh = false): Promise<MaterialActionOptions> {
+  if (!refresh) return downloaded<MaterialActionOptions>(`material:${tripName}`);
+  return refreshDownloaded(`material:${tripName}`, (scope) => downloadMaterialOptions(tripName, scope));
+}
+
+async function refreshDownloaded<T>(key: string, loader: (scope: string | null) => Promise<T>): Promise<T> {
+  const scope = await getOfflineScope();
+  await assertOwner(scope);
+  if (!await getSession()) { await assertOwner(scope); return downloaded<T>(key); }
+  await assertOwner(scope);
+  try {
+    const result = await loader(scope);
+    await assertOwner(scope);
+    return result;
+  } catch (error) {
+    await assertOwner(scope);
+    // Only a connection failure can use old choices. Never hide revoked access
+    // or a server validation error by silently falling back to cached authority.
+    if (!isConnectivityFailure(error)) throw error;
+    const cached = await getCachedValue<T>(namespace, key);
+    await assertOwner(scope);
+    if (!cached) throw error;
+    return cached.value;
+  }
 }
 export async function pendingDriverAction(type: DriverActionType, tripName: string): Promise<SavedDriverAction | null> {
   const operation = await getActiveOfflineOperation(type, tripName);
@@ -137,7 +174,7 @@ async function queueAndSync(
       throw new Error('Use downloaded items, positive finite quantities, and valid due dates.');
     }
     if (!policy.purposes.includes(payload.purpose as 'Purchase' | 'Material Issue')) throw new Error('Select Purchase or Material Issue.');
-    if (payload.purpose === 'Material Issue' && !setup.warehouses.some((row) => row.name === payload.warehouse)) throw new Error('Select a downloaded source warehouse.');
+    if (payload.warehouse && !setup.warehouses.some((row) => row.name === payload.warehouse)) throw new Error('Select a downloaded source warehouse.');
   }
   const occurredAt = new Date().toISOString();
   const evidence = payload.device_location ?? await captureDeviceLocation();
