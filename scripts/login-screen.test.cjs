@@ -153,6 +153,9 @@ test('sign-in focuses on credentials and preserves the primary action, offline a
   assert.equal(logo.props.source, 'vuna-logo');
   assert.equal(logo.props.accessibilityLabel, 'Vuna Transport');
   assert.equal(logo.props.style.height, 56);
+  const branding = screen.nodes().find(node => node.type === 'View' && Array.isArray(node.props.children) && node.props.children.includes(logo));
+  assert.equal(branding.props.style.flexDirection, 'row');
+  assert.equal(branding.props.children.find(node => node.type === 'Text').props.children, 'Vuna Transport');
   const labels = screen.nodes().filter(node => node.type === 'Text' && ['Email, phone, or username', 'Password'].includes(node.props.children));
   assert.equal(labels.length, 2);
   for (const label of labels) {

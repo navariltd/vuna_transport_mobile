@@ -204,13 +204,16 @@ export default function LoginScreen() {
         </View>
         <View style={styles.main}>
           <View style={styles.form}>
-            <Image
-              accessibilityLabel="Vuna Transport"
-              accessible
-              source={require('../../assets/vuna-transport-logo.png')}
-              resizeMode="contain"
-              style={styles.logo}
-            />
+            <View style={styles.brandRow}>
+              <Image
+                accessibilityLabel="Vuna Transport"
+                accessible
+                source={require('../../assets/vuna-transport-logo.png')}
+                resizeMode="contain"
+                style={styles.logo}
+              />
+              <Text accessibilityRole="header" style={styles.appName}>Vuna Transport</Text>
+            </View>
             {blocked ? <>
               <Text accessibilityRole="header" style={styles.title}>Device approval needed</Text>
               <Text style={styles.subtitle}>Ask your administrator to approve this device.</Text>
@@ -410,7 +413,9 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1 },
   main: { flexGrow: 1, justifyContent: 'center', paddingVertical: 24 },
   form: { width: '100%', maxWidth: 440, alignSelf: 'center' },
-  logo: { alignSelf: 'center', height: 56, width: 56, borderRadius: 8, marginBottom: 28 },
+  brandRow: { alignItems: 'center', flexDirection: 'row', gap: 12, marginBottom: 28 },
+  logo: { height: 56, width: 56, borderRadius: 8 },
+  appName: { color: loginColors.ink, flex: 1, fontFamily: 'Inter_600SemiBold', fontSize: 20, lineHeight: 28 },
   footer: { alignItems: 'center', paddingTop: 16 },
   title: {
     color: loginColors.ink,
