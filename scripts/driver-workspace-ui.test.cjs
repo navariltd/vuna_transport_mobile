@@ -321,6 +321,115 @@ test('material request preserves an existing queued request instead of replacing
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
+async function requestHistory(tripName) {
+  const h = harness(), calls = [], detailCalls = [];
+  const rows = [
+    { doctype: 'Expense Claim', name: 'HR-EXP-2026-000012345', status: 'Draft', delivery_trip: 'TRIP-1', date: '2026-12-30', currency: 'KES', amount: 2000 },
+    { doctype: 'Material Request', name: 'MAT-MR-2026-000012345', status: 'Pending', document_status: 'Partially Issued', delivery_trip: 'TRIP-1', date: '2026-12-30', purpose: 'Material Issue', item_count: 2 },
+  ];
+  const screen = load('src/app/(tabs)/requests.tsx', {
+    ...h.dependencies,
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../../shared/theme': theme,
+    '../../features/trips/components': h.components,
+    '../../offline/components': { ConnectivityBadge: 'ConnectivityBadge' },
+    '../../offline/request_repository': {
+      loadMobileRequestHistory: async (...args) => { calls.push(args); return { data: rows }; },
+      loadMobileRequestDetails: async (...args) => { detailCalls.push(args); return { data: { ...rows[0], items: [] } }; },
+    },
+  }).default;
+  return { calls, detailCalls, routes: h.routes, render: () => h.render(() => screen({ tripName })) };
+}
+
+test('trip requests keep complete references and one trip label, with refresh and read-only details intact', async () => {
+  const f = await requestHistory('TRIP-1');
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Your requests|Requests raised from|Delivery Trip/);
+  assert.equal(nodes.filter(node => node.type === 'Text' && node.props.children === 'TRIP-1').length, 1);
+  const reference = nodes.find(node => node.type === 'Text' && node.props.children === 'HR-EXP-2026-000012345');
+  assert.ok(reference);
+  assert.equal(reference.props.numberOfLines, undefined, 'document references can wrap rather than truncate');
+  assert.match(text(nodes), /KES 2,000.00/);
+  assert.match(text(nodes), /Material Issue · 2 items/);
+  assert.match(text(nodes), /Partially Issued/);
+  nodes.find(node => node.type === 'ScrollView').props.refreshControl.props.onRefresh();
+  nodes = await f.render();
+  assert.deepEqual(f.calls.at(-1), ['TRIP-1', true]);
+  await button(nodes, 'Open Expense Claim HR-EXP-2026-000012345').props.onPress();
+  nodes = await f.render();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.routes)), [{ pathname: '/requests/[doctype]/[name]', params: { doctype: 'Expense Claim', name: 'HR-EXP-2026-000012345' } }]);
+  assert.deepEqual(f.detailCalls, [], 'history navigates rather than fetching a popup');
+  assert.equal(nodes.some(node => node.type === 'Modal'), false);
+});
+
+test('all-requests list retains trip identity on each compact card', async () => {
+  const f = await requestHistory();
+  const nodes = await f.render();
+  assert.equal(nodes.filter(node => node.type === 'Text' && node.props.children === 'TRIP-1').length, 2);
+  assert.ok(nodes.some(node => node.type === 'ConnectivityBadge'));
+  assert.doesNotMatch(text(nodes), /Your requests|Follow the approval/);
+});
+
+function historyDetails(doctype = 'Material Request') {
+  const h = harness();
+  const state = { scope: 'site|driver', doctype, name: 'DOC/123', calls: [], detail: { doctype, name: 'DOC/123', status: 'Draft', delivery_trip: 'TRIP-1', items: [] } };
+  const { RequestDetailScreen } = load('src/features/requests/request_detail_screen.tsx', {
+    ...h.dependencies,
+    '../../auth/session': { subscribeToSessionChange: callback => { state.session = callback; return () => {}; } },
+    '../../auth/offline_workspace': { subscribeToOfflineWorkspace: callback => { state.workspace = callback; return () => {}; } },
+    '../../offline/cache': { getOfflineScope: async () => state.scope },
+    '../../offline/request_repository': { loadMobileRequestDetails: async (...args) => {
+      state.calls.push(args);
+      if (state.loadHook) await state.loadHook();
+      return { source: 'cache', data: state.detail };
+    } },
+    './components': { RequestScreen: ({ children, title, error, onRefresh }) => jsx('RequestScreen', { title, onRefresh, children: [jsx('Text', { children: error }), children] }) },
+    './expense_claim_result': { ExpenseClaimDetails: 'ExpenseClaimDetails' },
+    './material_request_result': { MaterialRequestDetails: 'MaterialRequestDetails' },
+  });
+  return { state, render: () => h.render(() => RequestDetailScreen({ doctype: state.doctype, name: state.name })) };
+}
+
+test('history details reuse both existing read-only layouts and refresh cached documents explicitly', async () => {
+  for (const doctype of ['Material Request', 'Expense Claim']) {
+    const f = historyDetails(doctype);
+    let nodes = await f.render();
+    assert.deepEqual(f.state.calls[0], [doctype, 'DOC/123', false]);
+    assert.equal(nodes.find(node => node.type === 'RequestScreen').props.title, 'DOC/123');
+    assert.equal(nodes.find(node => node.type === (doctype === 'Material Request' ? 'MaterialRequestDetails' : 'ExpenseClaimDetails')).props.detail, f.state.detail);
+    assert.equal(nodes.some(node => node.type === 'Modal' || node.type === 'SubmitButton' || node.type === 'TextInput'), false);
+    await nodes.find(node => node.type === 'RequestScreen').props.onRefresh();
+    nodes = await f.render();
+    assert.deepEqual(f.state.calls.at(-1), [doctype, 'DOC/123', true]);
+  }
+});
+
+test('history details reject unsupported documents and clear private content on workspace lock', async () => {
+  const invalid = historyDetails('Sales Invoice');
+  assert.match(text(await invalid.render()), /Select a valid request/);
+  assert.equal(invalid.state.calls.length, 0);
+  const f = historyDetails();
+  await f.render();
+  f.state.scope = null; f.state.workspace();
+  let nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'MaterialRequestDetails'), false);
+  f.state.scope = 'other-site|other-driver'; f.state.session();
+  nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'MaterialRequestDetails'), false);
+  assert.equal(f.state.calls.length, 1, 'a mounted screen cannot switch its document owner');
+});
+
+test('a late history-detail download cannot restore content after an account switch', async () => {
+  const f = historyDetails('Expense Claim');
+  let finish;
+  f.state.loadHook = () => new Promise(resolve => { finish = resolve; });
+  await f.render();
+  f.state.scope = 'other-site|other-driver'; f.state.session();
+  await f.render(); finish();
+  const nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'ExpenseClaimDetails'), false);
+});
+
 async function expenseClaimForm({ permitted = true } = {}) {
   const h = harness(), state = { types: ['Meals', 'Parking'], submissions: [], scope: 'site|driver', nextId: 0 };
   const picker = load('src/features/requests/expense_type_picker.tsx', {

@@ -56,19 +56,21 @@ export function ExpenseClaimResult({ created, ownerScope, expenses, remarks, tri
   </RequestScreen>;
 }
 
-export function ExpenseClaimDetails({ detail, remarks }: { detail: MobileRequestDetail; remarks: string }) {
+export function ExpenseClaimDetails({ detail, remarks = '' }: { detail: MobileRequestDetail; remarks?: string }) {
   const status = detail.status || 'Draft';
   const danger = /rejected|cancelled/i.test(status), success = /^(approved|paid|completed)$/i.test(status);
   return <>
     <View style={styles.identity}>
       <View style={styles.heading}><View style={styles.readOnly}><Ionicons name="lock-closed-outline" size={14} color={colors.muted} /><Text style={styles.meta}>Read-only</Text></View><View style={[styles.badge, danger && styles.dangerBadge, success && styles.successBadge]}><Text style={[styles.status, danger && styles.dangerText, success && styles.successText]}>{status}</Text></View></View>
       {detail.delivery_trip ? <Text style={styles.meta}>{detail.delivery_trip}</Text> : null}
+      {detail.document_status && detail.document_status !== status ? <Text style={styles.meta}>{detail.document_status}</Text> : null}
     </View>
     <Text style={styles.sectionTitle}>Claimed expenses · {detail.items.length}</Text>
     {detail.items.map((line, index) => <View key={index} style={styles.card}>
       <View style={styles.heading}><Text style={styles.type}>{line.expense_type}</Text><Text style={styles.amount}>{detail.currency ? `${detail.currency} ` : ''}{formatExpenseAmount(Number(line.amount || 0))}</Text></View>
       {line.expense_date ? <Text style={styles.meta}>{line.expense_date}</Text> : null}
       {line.description ? <Text style={styles.body}>{line.description}</Text> : null}
+      {Number(line.sanctioned_amount || 0) > 0 && line.sanctioned_amount !== line.amount ? <Text style={styles.meta}>Approved amount: {detail.currency ? `${detail.currency} ` : ''}{formatExpenseAmount(Number(line.sanctioned_amount))}</Text> : null}
     </View>)}
     <View style={styles.total}><Text style={styles.meta}>Claim total</Text><Text style={styles.amount}>{detail.currency ? `${detail.currency} ` : ''}{formatExpenseAmount(Number(detail.amount ?? detail.items.reduce((sum, line) => sum + Number(line.amount || 0), 0)))}</Text></View>
     {remarks.trim() ? <View style={styles.remarks}><Text style={styles.sectionTitle}>Remarks</Text><Text style={styles.body}>{remarks}</Text></View> : null}

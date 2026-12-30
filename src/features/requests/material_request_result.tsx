@@ -79,14 +79,16 @@ export function MaterialRequestResult({ saved, tripName }: { saved: SavedDriverA
   </RequestScreen>;
 }
 
-export function MaterialRequestDetails({ saved, detail, catalog, tripName }: RequestView & { tripName: string }) {
-  const completed = saved.status === 'Completed';
-  const attention = saved.status === 'Needs Attention';
-  const result = saved.draft?.server_result;
-  const payload = saved.draft?.payload;
+export function MaterialRequestDetails({ saved, detail, catalog = [], tripName }: {
+  saved?: SavedDriverAction; detail?: MobileRequestDetail; catalog?: MaterialRequestItemOption[]; tripName: string;
+}) {
+  const completed = !saved || saved.status === 'Completed';
+  const attention = saved?.status === 'Needs Attention';
+  const result = saved?.draft?.server_result;
+  const payload = saved?.draft?.payload;
   const localItems = Array.isArray(payload?.items) ? payload.items as MobileRequestDetail['items'] : [];
   const items = detail?.items || localItems;
-  const status = detail?.status || (completed ? result?.status || 'Sent' : attention ? 'Needs attention' : saved.status === 'Syncing' ? 'Sending' : 'Saved offline');
+  const status = detail?.status || (completed ? result?.status || 'Sent' : attention ? 'Needs attention' : saved?.status === 'Syncing' ? 'Sending' : 'Saved offline');
   const danger = attention || /rejected|cancelled|stopped/i.test(status);
   const success = /^(sent|approved|completed|fulfilled|issued|transferred)$/i.test(status);
   const remarks = typeof payload?.remarks === 'string' ? payload.remarks.trim() : '';
@@ -96,8 +98,9 @@ export function MaterialRequestDetails({ saved, detail, catalog, tripName }: Req
         <View style={styles.readOnly}><Ionicons accessible={false} name="lock-closed-outline" size={14} color={colors.muted} /><Text style={styles.readOnlyText}>Read-only</Text></View>
         <View style={[styles.badge, danger ? styles.badgeDanger : success ? styles.badgeSent : completed ? styles.badgeDefault : styles.badgePending]}><Text style={[styles.badgeText, danger ? styles.textDanger : success ? styles.textSent : completed ? styles.textDefault : styles.textPending]}>{status}</Text></View>
       </View>
-      <Text style={styles.meta}>{formatDateTime(saved.draft?.occurredAt || detail?.date)}</Text>
+      <Text style={styles.meta}>{saved?.draft?.occurredAt ? formatDateTime(saved.draft.occurredAt) : detail?.date ? new Date(`${detail.date}T00:00:00`).toLocaleDateString([], { dateStyle: 'medium' }) : '—'}</Text>
       <Text style={styles.meta}>{detail?.delivery_trip || tripName}</Text>
+      {detail?.document_status && detail.document_status !== status ? <Text style={styles.meta}>{detail.document_status}</Text> : null}
       {!completed ? <Text style={styles.note}>{attention ? 'Your request is saved, but needs review before it can be sent.' : 'Your request is saved on this device and will send when connected.'}</Text> : null}
     </View>
     <Text style={styles.sectionTitle}>Requested items · {items.length}</Text>
