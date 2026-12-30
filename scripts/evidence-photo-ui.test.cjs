@@ -19,6 +19,7 @@ function load(filename, mocks) {
 
 function pickerHarness(initial = []) {
   let slots = [], cursor = 0, effects = [], cleanups = [], props, tree, calls = [], changes = [], deleted = [], seq = 0;
+  const menus = [];
   let result = { canceled: false, assets: [{ uri: 'a' }, { uri: 'b' }, { uri: 'c' }] };
   let prepare = async (asset, source) => ({ id: 'uuid-' + (++seq), uri: 'cache://' + asset.uri, filename: 'photo.jpg', source });
   const react = {
@@ -34,7 +35,9 @@ function pickerHarness(initial = []) {
   const jsx = (type, props) => ({ type, props });
   const { EvidencePhotoPicker } = load('src/features/evidence/photo_picker.tsx', {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': Object.fromEntries(['Image', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'].map((name) => [name, name])),
+    'react-native': { ...Object.fromEntries(['Image', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'].map((name) => [name, name])), Alert: { alert: (...args) => menus.push(args) }, Keyboard: { dismiss() {} } },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
+    '../../shared/theme': { colors: {} },
     'expo-file-system': { File: class { constructor(uri) { this.uri = uri; this.exists = true; } delete() { deleted.push(this.uri); } } },
     'expo-image-picker': {
       requestCameraPermissionsAsync: async () => ({ granted: true }),
@@ -54,13 +57,28 @@ function pickerHarness(initial = []) {
   }
   function button(label) { return nodes().find((node) => node.type === 'Pressable' && (node.props.accessibilityLabel === label || nodes(node).some((child) => child.type === 'Text' && child.props.children === label))); }
   render();
-  return { render, button, changes, calls, deleted, nodes,
+  return { render, button, changes, calls, deleted, nodes, menus,
     setResult(value) { result = value; }, setPrepare(value) { prepare = value; },
     unmount() { cleanups.forEach((fn) => fn()); },
   };
 }
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
 const photos = (count) => Array.from({ length: count }, (_, i) => ({ id: '' + i, uri: 'queued://' + i, filename: 'saved.jpg', source: 'Unknown' }));
+
+test('compact photo attachment opens camera/gallery choices without launching either until selected', async () => {
+  const h = pickerHarness();
+  h.render({ compact: true });
+  assert.equal(h.button('Take photo'), undefined);
+  h.button('Attach photos').props.onPress();
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(Array.from(h.menus[0][2], choice => choice.text), ['Cancel', 'Take photo', 'Choose photos']);
+  h.menus[0][2][2].onPress();
+  await settle();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].allowsMultipleSelection, true);
+  h.render({ photos: photos(10) });
+  assert.equal(h.button('Attach photos').props.disabled, true);
+});
 
 test('gallery batches only remaining slots and cap disables both entry points', async () => {
   const ui = pickerHarness(photos(8));
@@ -194,8 +212,9 @@ test('queued POD locks quantities, remarks, signatures and all action controls',
   const model = load('src/features/proof-of-delivery/pod_form.tsx', {
     react: { useState: (value) => [typeof value === 'function' ? value() : value, () => {}], useRef: (value) => ({ current: value }), useEffect: () => {} },
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { ...native, Platform: { OS: 'android' }, StyleSheet: { create: (value) => value } },
+    'react-native': { ...native, Platform: { OS: 'android' }, Keyboard: { dismiss() {} }, StyleSheet: { create: (value) => value } },
     '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider' },
     '@expo/vector-icons': { Ionicons: 'Icon' },
     'expo-status-bar': { StatusBar: 'StatusBar' },
     'react-native-svg': { SvgXml: 'SvgXml' },
@@ -207,6 +226,7 @@ test('queued POD locks quantities, remarks, signatures and all action controls',
     '../../offline/evidence': { normalizeEvidencePhotos: (value) => value || [] },
     '../evidence/photo_picker': { EvidencePhotoPicker: 'PhotoPicker' },
     '../../shared/theme': { colors: {}, radius: {}, spacing: {} },
+    '../../shared/use_keyboard_scroll': { useKeyboardScroll: () => ({}) },
   });
   const tree = model.PODForm({
     initial: { mode: 'customer', party: 'Customer', reference: 'DN', rejectionReasons: [], receivedBy: 'Receiver', phone: '', remarks: 'Saved', items: [{ id: 'one', itemCode: 'milk', planned: 1, accepted: '1', uom: 'Pcs' }] },

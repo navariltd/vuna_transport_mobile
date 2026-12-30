@@ -1,20 +1,22 @@
 import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { colors } from '../../shared/theme';
 import { MAX_EVIDENCE_PHOTOS, type EvidencePhoto } from './types';
 import { prepareIncidentPhoto } from '../requests/incident_evidence';
 import { requestStyles } from '../requests/components';
 
 type Props = {
-  photos: EvidencePhoto[]; disabled?: boolean;
+  photos: EvidencePhoto[]; disabled?: boolean; compact?: boolean;
   onChange: (photos: EvidencePhoto[]) => void;
   onBusyChange: (busy: boolean) => void;
   onError: (message: string) => void;
 };
 
 /** Only files created by this picker are disposable; queued/document photos are never deleted here. */
-export function EvidencePhotoPicker({ photos, disabled = false, onChange, onBusyChange, onError }: Props) {
+export function EvidencePhotoPicker({ photos, disabled = false, compact = false, onChange, onBusyChange, onError }: Props) {
   const busyRef = useRef(false);
   const latest = useRef({ photos, disabled, onChange, onBusyChange });
   useEffect(() => { latest.current = { photos, disabled, onChange, onBusyChange }; }, [photos, disabled, onChange, onBusyChange]);
@@ -67,7 +69,7 @@ export function EvidencePhotoPicker({ photos, disabled = false, onChange, onBusy
   const locked = disabled || busy;
   const full = photos.length >= MAX_EVIDENCE_PHOTOS;
   return <View>
-    <Text style={requestStyles.label}>Photos (optional) · {photos.length}/{MAX_EVIDENCE_PHOTOS}</Text>
+    {!compact || photos.length ? <Text style={requestStyles.label}>Photos (optional) · {photos.length}/{MAX_EVIDENCE_PHOTOS}</Text> : null}
     {photos.length ? <ScrollView horizontal contentContainerStyle={{ gap: 12 }} keyboardShouldPersistTaps="handled">
       {photos.map((photo, index) => <View key={photo.id} style={{ width: 144 }}>
         <Image accessibilityLabel={`Evidence photo ${index + 1}`} source={{ uri: photo.uri }} style={{ width: 144, height: 104, borderRadius: 8 }} />
@@ -79,7 +81,16 @@ export function EvidencePhotoPicker({ photos, disabled = false, onChange, onBusy
         }}><Text>Remove</Text></Pressable> : null}
       </View>)}
     </ScrollView> : null}
-    {!disabled ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+    {!disabled && compact ? <Pressable accessibilityRole="button" accessibilityLabel="Attach photos" disabled={locked || full} style={{ alignItems: 'center', alignSelf: 'flex-start', backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, borderRadius: 8, borderWidth: 1, flexDirection: 'row', gap: 8, minHeight: 48, marginTop: photos.length ? 8 : 0, paddingHorizontal: 12, opacity: locked || full ? 0.5 : 1 }} onPress={() => {
+      if (latest.current.disabled || busyRef.current || latest.current.photos.length >= MAX_EVIDENCE_PHOTOS) return;
+      Keyboard.dismiss();
+      Alert.alert('Attach photos', undefined, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Take photo', onPress: () => { void pick(true); } },
+        { text: 'Choose photos', onPress: () => { void pick(false); } },
+      ], { cancelable: true });
+    }}><Ionicons name="attach-outline" size={19} color={colors.primary} /><Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>Attach photos</Text></Pressable> : null}
+    {!disabled && !compact ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       <Pressable accessibilityRole="button" disabled={locked || full} style={[requestStyles.input, { minHeight: 44, opacity: locked || full ? 0.5 : 1 }]} onPress={() => { void pick(true); }}><Text>Take photo</Text></Pressable>
       <Pressable accessibilityRole="button" disabled={locked || full} style={[requestStyles.input, { minHeight: 44, opacity: locked || full ? 0.5 : 1 }]} onPress={() => { void pick(false); }}><Text>Choose from gallery</Text></Pressable>
     </View> : null}
