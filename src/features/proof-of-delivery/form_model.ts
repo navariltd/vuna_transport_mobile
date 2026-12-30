@@ -75,7 +75,7 @@ export function validatePODForm(draft: PODFormDraft) {
       const depot = depotRejectedQuantity(item, rejected);
       if (!item.depotRejected?.trim() || !Number.isFinite(depot) || depot <= 0 || depot >= rejected) errors[`custody.${item.id}`] = 'Enter a depot quantity greater than zero and less than the rejected quantity.';
     }
-    if (item.planned - accepted - rejected > 0.000001 && !draft.remarks.trim()) errors.remarks = draft.mode === 'pickup' ? 'Explain the uncollected quantity.' : 'Explain the missing or unaccounted quantity.';
+    if (draft.mode !== 'pickup' && item.planned - accepted - rejected > 0.000001 && !draft.remarks.trim()) errors.remarks = 'Explain the missing or unaccounted quantity.';
   }
   return errors;
 }

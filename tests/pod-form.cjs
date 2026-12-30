@@ -81,11 +81,22 @@ test('only depot shortage mode separates rejected from missing, with mandatory r
   draft.remarks = 'Five cartons missing';
   assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
 });
+test('partial and zero pickups keep uncollected quantities without requiring remarks', () => {
+  for (const task_type of ['Return Pickup', 'Supplier Pickup']) {
+    for (const accepted of ['15', '0']) {
+      const draft = model.transportForm({ ...depot, task_type }, 'Depot');
+      draft.items[0].accepted = accepted;
+      assert.equal(draft.remarks, '');
+      assert.equal(model.validatePODForm(draft).remarks, undefined);
+      assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
+    }
+  }
+});
 test('partial pickup is uncollected, not rejected or a new return request', () => {
   const draft = model.transportForm({ ...depot, task_type: 'Return Pickup' }, 'Depot');
   draft.items[0].accepted = '15';
   assert.equal(model.rejectedQuantity(draft.items[0], 'pickup'), 0);
-  assert.ok(model.validatePODForm(draft).remarks);
+  assert.equal(model.validatePODForm(draft).remarks, undefined);
   draft.remarks = 'Only fifteen released';
   const payload = model.transportPayload(depot, draft, 'stable');
   assert.equal(payload.items[0].rejected_qty, 0);
