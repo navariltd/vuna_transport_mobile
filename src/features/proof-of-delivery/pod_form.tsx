@@ -137,7 +137,7 @@ export function PODForm({ initial, initialSignature, initialPhoto, initialPhotos
         </View>
       </SafeScreen></SafeAreaProvider>
     </Modal> : null}
-    <Modal visible={busy} transparent animationType="fade" onRequestClose={() => undefined} statusBarTranslucent><View style={styles.overlay}><View style={styles.modal}><ActivityIndicator size="large" color={colors.ink} /><Text style={styles.party}>Saving proof…</Text><Text style={styles.muted}>Saving on this phone.</Text></View></View></Modal>
+    <Modal visible={busy} transparent animationType="fade" onRequestClose={() => undefined} statusBarTranslucent><View style={styles.overlay}><View style={styles.modal}><ActivityIndicator size="large" color={colors.primary} /><Text accessibilityLiveRegion="polite" style={styles.party}>Submitting…</Text></View></View></Modal>
     <ScrollView ref={scroll} {...keyboardScroll} automaticallyAdjustKeyboardInsets={false} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <ScreenHeader back title={title} />
       {error ? <TaskErrorBanner title="Check this proof" message={error} /> : null}

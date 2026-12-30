@@ -19,6 +19,7 @@ import { saveProofOnDevice } from './save_proof';
 import type { OfflineTransportPODPayload } from '../../offline/sync';
 import { loadTransportProof, pendingTransportProof } from '../../offline/transport_proof_repository';
 import { loadTripDetails } from '../../offline/trip_repository';
+import { afterProofSubmission } from './after_submit';
 
 export default function TransportConfirmationScreen() {
   const { tripName, stopName, taskName } = useLocalSearchParams<{ tripName: string; stopName: string; taskName: string }>();
@@ -56,16 +57,16 @@ export default function TransportConfirmationScreen() {
     await assertProofOwner(owner.current);
     const existing = await pendingTransportProof(taskName);
     if (existing) {
-      router.replace(`/proofs/${encodeURIComponent('operation:' + existing.operationId)}` as never);
+      router.replace(await afterProofSubmission(tripName, stopName, owner.current, taskName) as never);
       return;
     }
     const location = await captureDeviceLocation();
-    const id = await saveProofOnDevice('submit_transport_pod', taskName, owner.current, photos,
+    await saveProofOnDevice('submit_transport_pod', taskName, owner.current, photos,
       (evidencePhotos): OfflineTransportPODPayload => ({ tripName, stopName, taskName, proof: { ...transportPayload(proof, draft, requestId.current), device_location: location }, signatureSvg, evidencePhotos,
         history: { party, reference: proof.reference_name, proofType: proof.task_type,
           items: draft.items.map((item) => ({ item_code: item.itemCode, item_name: item.itemName, uom: item.uom, ordered_qty: item.planned })) } }));
     setQueued(true);
-    router.replace(`/proofs/${encodeURIComponent('operation:' + id)}?saved=1` as never);
+    router.replace(await afterProofSubmission(tripName, stopName, owner.current, taskName) as never);
   };
   if (loading) return <SafeScreen style={taskStyles.screen}><StateView loading /></SafeScreen>;
   if (queued && queuedPayload && proof) return <PODForm initial={transportForm(proof, party)} initialSignature={queuedPayload.signatureSvg} initialPhotos={normalizeEvidencePhotos(queuedPayload.evidencePhotos, queuedPayload.photoUri, queuedPayload.photoFilename)} queuedStatus="Saved" onSubmit={submit} />;

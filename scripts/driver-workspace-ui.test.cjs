@@ -336,7 +336,7 @@ test('Delivery Note directions support coordinates alone and hide when neither a
   }
 });
 
-async function podForm(queuedStatus) {
+async function podForm(queuedStatus, onSubmit) {
   const h = harness();
   const model = load('src/features/proof-of-delivery/form_model.ts', {});
   const initial = model.customerForm({ customer: 'Customer', delivery_note: 'DN', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'ROW', item_code: 'MILK', ordered_qty: 10, delivered_qty: 10, uom: 'Carton' }] });
@@ -357,8 +357,92 @@ async function podForm(queuedStatus) {
     '../../shared/theme': theme,
     '../../shared/use_keyboard_scroll': { useKeyboardScroll: () => ({ onFocusCapture: () => keyboardEvents.push('focus'), onBlurCapture: () => keyboardEvents.push('blur') }) },
   }).PODForm;
-  return { ...h, initial, saved, keyboardEvents, render: () => h.render(() => form({ initial, queuedStatus, onSubmit: async value => saved.push(value) })) };
+  return { ...h, initial, saved, keyboardEvents, render: () => h.render(() => form({ initial, queuedStatus, onSubmit: async value => { saved.push(value); await onSubmit?.(value); } })) };
 }
+
+async function confirmationScreen(kind, failSave = false) {
+  const h = harness(), events = [];
+  const parameters = { tripName: 'TRIP/A', stopName: 'STOP/B', taskName: 'PICKUP' };
+  const proof = { name: 'POD', docstatus: 0, task: 'PICKUP', task_type: 'Return Pickup', customer: 'Customer', delivery_note: 'DN', reference_name: 'RR', received_by: 'Jane', items: [] };
+  const model = load('src/features/proof-of-delivery/form_model.ts', {});
+  const screen = load(`src/features/proof-of-delivery/${kind}_confirmation.tsx`, {
+    ...h.dependencies,
+    'expo-router': { ...h.dependencies['expo-router'], router: h.dependencies['expo-router'].useRouter(), useLocalSearchParams: () => parameters },
+    'expo-crypto': { randomUUID: () => 'REQUEST' },
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    './submitted_evidence': { SubmittedEvidence: 'SubmittedEvidence' },
+    './pod_form': { PODForm: 'PODForm' },
+    './form_model': model,
+    '../trips/components': h.components,
+    '../trips/task_components': { taskStyles: {} },
+    '../requests/components': { TaskErrorBanner: 'TaskErrorBanner' },
+    '../evidence/photo_picker': { EvidencePhotoPicker: 'EvidencePhotoPicker' },
+    '../../shared/device_location': { captureDeviceLocation: async () => { events.push('location'); return { status: 'Captured' }; } },
+    '../../offline/cache': { getOfflineScope: async () => 'site|driver' },
+    '../../offline/outbox': { getActiveOfflineOperation: async () => null },
+    '../../offline/evidence': { normalizeEvidencePhotos: () => [] },
+    './queue_evidence': { assertProofOwner: async scope => assert.equal(scope, 'site|driver') },
+    './save_proof': { saveProofOnDevice: async (type, key, scope, photos, payload) => {
+      assert.equal(type, kind === 'customer' ? 'submit_pod' : 'submit_transport_pod');
+      assert.equal(scope, 'site|driver');
+      assert.equal(payload([]).tripName, 'TRIP/A');
+      events.push('save');
+      if (failSave) throw Error('Device storage full');
+      events.push('durable');
+      return 'OPERATION';
+    } },
+    './after_submit': { afterProofSubmission: async (tripName, stopName, scope, taskName) => {
+      assert.equal(events.at(-1), 'durable');
+      assert.equal(tripName, 'TRIP/A'); assert.equal(stopName, 'STOP/B'); assert.equal(scope, 'site|driver');
+      assert.equal(taskName, kind === 'customer' ? undefined : 'PICKUP');
+      events.push('continue');
+      return '/trips/TRIP%2FA/transfers/STOP%2FB?completed=1';
+    } },
+    '../../offline/trip_repository': {
+      loadProofOfDeliveryDraft: async () => ({ data: proof }),
+      loadTripDetails: async () => ({ data: { trip: { stops: [{ name: 'STOP/B', tasks: [{ name: 'PICKUP', can_record_proof: true }] }] } } }),
+    },
+    '../../offline/transport_proof_repository': { pendingTransportProof: async () => null, loadTransportProof: async () => ({ data: proof }) },
+  }).default;
+  const nodes = await h.render(screen);
+  const form = nodes.find(node => node.type === 'PODForm');
+  assert.ok(form);
+  return { ...h, events, submit: () => form.props.onSubmit({ draft: form.props.initial, photos: [], signatureSvg: null }) };
+}
+
+test('delivery and pickup adapters continue only after their local proof is durable', async () => {
+  for (const kind of ['customer', 'transport']) {
+    const f = await confirmationScreen(kind);
+    await f.submit();
+    assert.deepEqual(f.events, ['location', 'save', 'durable', 'continue']);
+    assert.deepEqual(f.routes, ['/trips/TRIP%2FA/transfers/STOP%2FB?completed=1']);
+  }
+});
+
+test('a local save failure keeps both delivery and pickup forms open for recovery', async () => {
+  for (const kind of ['customer', 'transport']) {
+    const f = await confirmationScreen(kind, true);
+    await assert.rejects(f.submit(), /Device storage full/);
+    assert.deepEqual(f.routes, []);
+    assert.deepEqual(f.events, ['location', 'save']);
+  }
+});
+
+test('POD submission shows Submitting and blocks duplicate taps while local storage finishes', async () => {
+  let finish;
+  const f = await podForm(undefined, () => new Promise(resolve => { finish = resolve; }));
+  let nodes = await f.render();
+  const submit = nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Submit'));
+  submit.props.onPress();
+  nodes = await f.render();
+  assert.match(text(nodes), /Submitting…/);
+  assert.doesNotMatch(text(nodes), /Saving proof|Saving on this phone/);
+  submit.props.onPress();
+  assert.equal(f.saved.length, 1);
+  finish();
+  nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Submitting…/);
+});
 
 test('POD quantities, receiver, phone and remarks reveal the active field; Next focuses phone without submitting', async () => {
   const f = await podForm();
