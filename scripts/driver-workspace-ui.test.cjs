@@ -321,6 +321,36 @@ test('material request preserves an existing queued request instead of replacing
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
+test('offline gate shows only a neutral check until access resolves, then a concise primary sign-in action', async () => {
+  const h = harness(), state = { clears: 0 };
+  const checking = { checking: true, locked: true, workspace: null };
+  const { OfflineAccessGate } = load('src/auth/offline_access.tsx', {
+    ...h.dependencies,
+    'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider', useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+    '../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../shared/theme': theme,
+    './session': { clearSession: async () => { state.clears++; }, getSession: async () => ({}), subscribeToSessionChange: () => () => {} },
+    './offline_workspace': { getUnlockedOfflineWorkspace: async () => null, subscribeToOfflineWorkspace: () => () => {} },
+    './offline_access_watch': { checkingOfflineAccess: checking, watchOfflineAccess: (_offline, onChange) => { state.change = onChange; return () => {}; } },
+    '../offline/connectivity': { useConnectivity: () => ({ isOffline: false, isResolved: true }) },
+  });
+  let nodes = await h.render(OfflineAccessGate);
+  assert.ok(nodes.some(node => node.type === 'ActivityIndicator' && node.props.accessibilityLabel === 'Checking access'));
+  assert.doesNotMatch(text(nodes), /Sign in to continue|Online sign-in needed/);
+  state.change({ checking: false, locked: true, workspace: null });
+  nodes = await h.render(OfflineAccessGate);
+  assert.match(text(nodes), /Sign in to continue/);
+  assert.doesNotMatch(text(nodes), /Online sign-in needed|renew offline access|Saved submissions|Sign in online/);
+  const action = nodes.find(node => node.type === 'Pressable' && node.props.children?.props?.children === 'Sign in');
+  assert.equal(action.props.style.backgroundColor, theme.colors.primary);
+  await action.props.onPress();
+  assert.equal(state.clears, 1);
+  assert.deepEqual(h.routes, ['/login']);
+  state.change({ checking: false, locked: false, workspace: null });
+  nodes = await h.render(OfflineAccessGate);
+  assert.equal(nodes.some(node => node.type === 'Modal'), false);
+});
+
 async function requestHistory(tripName) {
   const h = harness(), calls = [], detailCalls = [];
   const rows = [
