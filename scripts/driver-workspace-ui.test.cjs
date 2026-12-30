@@ -218,6 +218,60 @@ test('trip map loads the cached trip fullscreen, keeps the focused stop, and clo
   assert.deepEqual(h.routes, ['back']);
 });
 
+async function deliveryNoteScreen(stopOverrides = {}) {
+  const h = harness();
+  h.dependencies['expo-router'].useLocalSearchParams = () => ({ tripName: 'TRIP/A', stopName: 'STOP/B' });
+  const calls = [];
+  const data = {
+    trip: { ...trip('TRIP/A', 'In Transit'), actual_start: '2026-12-30 08:00:00' },
+    stop: { name: 'STOP/B', delivery_note: 'DN-1', customer: 'Customer', delivery_status: 'Pending', address_details: { city: 'Meru' }, ...stopOverrides },
+    delivery_note: { name: 'DN-1', customer: 'Customer', items: [{ name: 'ROW', item_code: 'MILK', item_name: 'Milk', qty: 10, uom: 'Carton' }] },
+  };
+  const screen = load('src/app/trips/[tripName]/stops/[stopName]/index.tsx', {
+    ...h.dependencies,
+    'expo-linking': { openURL: value => calls.push(value) },
+    '../../../../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../../../../../features/trips/components': h.components,
+    '../../../../../features/trips/map_model': load('src/features/trips/map_model.ts', {}),
+    '../../../../../features/trips/task_model': load('src/features/trips/task_model.ts', {}),
+    '../../../../../offline/trip_repository': { loadDeliveryNoteDetails: async () => ({ data }) },
+    '../../../../../shared/theme': theme,
+    '../../../../../features/trips/use_stop_navigation': { useStopNavigation: (tripName, stop) => () => calls.push({ tripName, stop }) },
+    '../../../../../features/proof-of-delivery/stop_proof_link': { StopProofLink: 'StopProofLink' },
+  }).default;
+  return { ...h, data, calls, render: () => h.render(screen) };
+}
+
+test('Delivery Note prioritizes items without mounting a map and opens directions only on demand', async () => {
+  const f = await deliveryNoteScreen();
+  const nodes = await f.render();
+  assert.match(text(nodes), /Milk/);
+  assert.match(text(nodes), /Complete delivery/);
+  assert.equal(f.calls.length, 0);
+  button(nodes, 'View delivery address on map').props.onPress();
+  assert.equal(f.routes[0].pathname, '/trips/[tripName]/map');
+  assert.equal(f.routes[0].params.tripName, 'TRIP/A');
+  assert.equal(f.routes[0].params.focusStop, 'STOP/B');
+  assert.ok(button(nodes, 'Open directions'));
+  button(nodes, 'Open directions').props.onPress();
+  assert.equal(f.calls[0].tripName, 'TRIP/A');
+  assert.equal(f.calls[0].stop, f.data.stop);
+  const complete = nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Complete delivery'));
+  complete.props.onPress();
+  assert.equal(f.routes[1], '/trips/TRIP%2FA/stops/STOP%2FB/pod');
+  assert.equal(complete.props.style.backgroundColor, theme.colors.primary);
+});
+
+test('Delivery Note directions support coordinates alone and hide when neither address nor coordinates exist', async () => {
+  for (const coordinates of [true, false]) {
+    const f = await deliveryNoteScreen({ address_details: null, ...(coordinates ? { lat: 0.05, lng: 37.65 } : {}) });
+    const nodes = await f.render();
+    assert.equal(Boolean(button(nodes, 'Open directions')), coordinates);
+    assert.equal(button(nodes, 'View delivery address on map').props.disabled, !coordinates);
+    assert.match(text(nodes), /Address unavailable/);
+  }
+});
+
 test('start action still uses the offline trip-action service and completed trips cannot create requests', async () => {
   const f = await tripScreen({ ...trip('TRIP/A'), actions: { can_start: true } });
   let nodes = await f.render();
