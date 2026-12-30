@@ -63,13 +63,12 @@ export default function LoginScreen() {
   const submitting = useRef(false);
   const usernameHasError = attemptedSubmit && !username.trim();
   const passwordHasError = attemptedSubmit && !password;
+  const sessionExpired = error === 'Session expired';
 
   useEffect(() => {
     if (reason === 'expired') {
       setBlocked(false);
-      setError(
-        'Your session has expired. Please sign in again. Your saved work is still on this device.'
-      );
+      setError('Session expired');
     }
     void getPendingSession()
       .then((pending) => {
@@ -221,6 +220,7 @@ export default function LoginScreen() {
             <View style={blocked ? styles.approvalActions : undefined}>
               {!blocked ? (
                 <>
+                  {sessionExpired ? <Text accessibilityRole="alert" style={styles.sessionNotice}>Session expired</Text> : null}
                   <View style={styles.fields}>
                     <View style={styles.field}>
                       <Text style={styles.label}>
@@ -235,7 +235,10 @@ export default function LoginScreen() {
                         editable={!loading}
                         onBlur={() => setFocusedField(null)}
                         onFocus={() => setFocusedField('username')}
-                        onChangeText={setUsername}
+                        onChangeText={(value) => {
+                          setUsername(value);
+                          setError((current) => current === 'Session expired' ? '' : current);
+                        }}
                         onSubmitEditing={() => passwordInput.current?.focus()}
                         returnKeyType="next"
                         selectionColor={loginColors.primary}
@@ -276,7 +279,10 @@ export default function LoginScreen() {
                           editable={!loading}
                           onBlur={() => setFocusedField(null)}
                           onFocus={() => setFocusedField('password')}
-                          onChangeText={setPassword}
+                          onChangeText={(value) => {
+                            setPassword(value);
+                            setError((current) => current === 'Session expired' ? '' : current);
+                          }}
                           onSubmitEditing={() => {
                             void signIn();
                           }}
@@ -314,7 +320,7 @@ export default function LoginScreen() {
                       ) : null}
                     </View>
                   </View>
-                  {error ? (
+                  {error && !sessionExpired ? (
                     <Text accessibilityRole="alert" style={styles.error}>
                       {error}
                     </Text>
@@ -432,6 +438,7 @@ const styles = StyleSheet.create({
   },
   approvalActions: { marginTop: 24 },
   fields: { gap: 24 },
+  sessionNotice: { color: loginColors.danger, fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 20, marginBottom: 20 },
   field: { position: 'relative' },
   label: {
     backgroundColor: loginColors.surface,

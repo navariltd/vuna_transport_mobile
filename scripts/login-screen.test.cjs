@@ -22,7 +22,7 @@ async function approvalScreen(check = async () => ({ allowed: false }), options 
     MobileAccessError: class extends Error {},
   };
   const modules = {
-    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ reason: 'device' }) },
+    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ reason: options.reason || 'device' }) },
     '@expo-google-fonts/inter': { useFonts: () => [true] },
     '@expo/vector-icons': { Ionicons: 'Icon' },
     'expo-status-bar': { StatusBar: 'StatusBar' },
@@ -101,6 +101,31 @@ test('Vuna approval stays concise and keeps site switching in the footer', async
   const scroll = screen.nodes().find(node => node.type === 'ScrollView');
   assert.equal(scroll.props.contentContainerStyle[1].paddingTop, 40);
   assert.equal(scroll.props.contentContainerStyle[1].paddingBottom, 24);
+});
+
+test('expired-session notice appears above the sign-in ID and clears when either credential is edited', async () => {
+  for (const label of ['Email, phone, or username', 'Password']) {
+    const screen = await approvalScreen(undefined, { signedOut: true, reason: 'expired' });
+    const nodes = screen.nodes();
+    const notice = nodes.findIndex(node => node.type === 'Text' && node.props.children === 'Session expired');
+    const field = nodes.findIndex(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Email, phone, or username');
+    assert.ok(notice >= 0 && notice < field);
+    nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === label).props.onChangeText('typed');
+    await screen.render();
+    assert.doesNotMatch(screen.text(), /Session expired/);
+  }
+});
+
+test('sign-in accepts email, mobile number and username without email-only validation or identifier rewriting', async () => {
+  for (const identifier of ['driver@example.test', '+254712345678', 'driver.one']) {
+    const screen = await approvalScreen(undefined, { signedOut: true });
+    screen.nodes().find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Email, phone, or username').props.onChangeText(` ${identifier} `);
+    screen.nodes().find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Password').props.onChangeText('test-password');
+    await screen.render();
+    await screen.nodes().find(node => node.type === 'Pressable' && node.props.accessibilityLabel === 'Sign in').props.onPress();
+    assert.equal(screen.logins[0][1], identifier);
+    assert.deepEqual(screen.routes, ['/dashboard']);
+  }
 });
 
 test('pending approval rechecks do not show duplicate errors, while connection failures remain visible', async () => {
