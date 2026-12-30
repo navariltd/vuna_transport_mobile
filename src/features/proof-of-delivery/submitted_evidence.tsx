@@ -24,7 +24,7 @@ export function serverEvidenceSource(image: string, siteUrl: string, sid: string
 }
 
 type Preview = { id: string; source: ImageSourcePropType; caption?: string };
-export function SubmittedEvidence({ evidence = EMPTY_EVIDENCE, legacyPhoto }: { evidence?: ServerEvidence[]; legacyPhoto?: string | null }) {
+export function SubmittedEvidence({ evidence = EMPTY_EVIDENCE, legacyPhoto, showTitle = true }: { evidence?: ServerEvidence[]; legacyPhoto?: string | null; showTitle?: boolean }) {
   const [loaded, setLoaded] = useState<{ evidence: ServerEvidence[]; legacyPhoto?: string | null; sources: Preview[] }>();
   useEffect(() => {
     let cancelled = false;
@@ -51,7 +51,7 @@ export function SubmittedEvidence({ evidence = EMPTY_EVIDENCE, legacyPhoto }: { 
   const sources = loaded?.evidence === evidence && loaded?.legacyPhoto === legacyPhoto ? loaded.sources : [];
   const rows = submittedEvidenceRows(evidence, legacyPhoto);
   if (!rows.length) return null;
-  return <View><Text style={requestStyles.label}>Submitted photos · {sources.length || rows.length}</Text>
+  return <View>{showTitle ? <Text style={requestStyles.label}>Submitted photos · {sources.length || rows.length}</Text> : null}
     <ScrollView horizontal contentContainerStyle={{ gap: 12 }}>
       {sources.map((photo, index) => <View key={photo.id} style={{ width: 144 }}>
         <Image accessibilityLabel={`Submitted evidence photo ${index + 1}`} source={photo.source} style={{ width: 144, height: 104, borderRadius: 8 }} />
