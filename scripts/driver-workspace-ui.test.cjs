@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 const jsx = (type, props) => ({ type, props });
-const native = Object.fromEntries(['ActivityIndicator', 'Image', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'TextInput', 'View'].map(name => [name, name]));
+const native = Object.fromEntries(['ActivityIndicator', 'Image', 'KeyboardAvoidingView', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'TextInput', 'View'].map(name => [name, name]));
 native.StyleSheet = { create: value => value };
 function load(file, dependencies) {
   const exports = {};
@@ -34,7 +34,9 @@ function harness() {
     }
   }
   const react = {
-    useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index], value => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }]; },
+    useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial; return [slots[index], value => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }]; },
+    useEffect: effect,
+    useRef(initial) { const index = cursor++; if (!(index in slots)) slots[index] = { current: initial }; return slots[index]; },
     useCallback(callback, deps) {
       const index = cursor++, previous = slots[index];
       if (!previous || deps.some((value, i) => value !== previous.deps[i])) slots[index] = { deps, callback };
@@ -270,6 +272,189 @@ test('Delivery Note directions support coordinates alone and hide when neither a
     assert.equal(button(nodes, 'View delivery address on map').props.disabled, !coordinates);
     assert.match(text(nodes), /Address unavailable/);
   }
+});
+
+async function podForm(queuedStatus) {
+  const h = harness();
+  const model = load('src/features/proof-of-delivery/form_model.ts', {});
+  const initial = model.customerForm({ customer: 'Customer', delivery_note: 'DN', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'ROW', item_code: 'MILK', ordered_qty: 10, delivered_qty: 10, uom: 'Carton' }] });
+  const saved = [];
+  const keyboardEvents = [];
+  const form = load('src/features/proof-of-delivery/pod_form.tsx', {
+    ...h.dependencies,
+    'react-native': { ...native, Platform: { OS: 'android' }, Keyboard: { dismiss() {} } },
+    'react-native-svg': { SvgXml: 'SvgXml' },
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    '../requests/components': { FieldError: 'FieldError', TaskErrorBanner: 'TaskErrorBanner' },
+    '../trips/components': h.components,
+    '../trips/task_components': { useTaskFonts: () => [true] },
+    './signature_pad': { SignaturePad: 'SignaturePad' },
+    './form_model': model,
+    '../../offline/evidence': { normalizeEvidencePhotos: () => [] },
+    '../evidence/photo_picker': { EvidencePhotoPicker: 'EvidencePhotoPicker' },
+    '../../shared/theme': theme,
+    '../../shared/use_keyboard_scroll': { useKeyboardScroll: () => ({ onFocusCapture: () => keyboardEvents.push('focus'), onBlurCapture: () => keyboardEvents.push('blur') }) },
+  }).PODForm;
+  return { ...h, initial, saved, keyboardEvents, render: () => h.render(() => form({ initial, queuedStatus, onSubmit: async value => saved.push(value) })) };
+}
+
+test('POD quantities, receiver, phone and remarks reveal the active field; Next focuses phone without submitting', async () => {
+  const f = await podForm();
+  const nodes = await f.render();
+  for (const label of ['Accepted quantity in Carton for MILK', 'Rejected quantity in Carton for MILK', 'Receiver name', 'Phone number (optional)', 'Remarks']) {
+    const input = nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === label);
+    input.props.onFocus(); input.props.onBlur();
+  }
+  assert.equal(f.keyboardEvents.filter(event => event === 'focus').length, 5);
+  assert.equal(f.keyboardEvents.filter(event => event === 'blur').length, 5);
+  const phone = nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Phone number (optional)');
+  let focused = false;
+  phone.props.ref.current = { focus: () => { focused = true; } };
+  const receiver = nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Receiver name');
+  assert.equal(receiver.props.returnKeyType, 'next');
+  receiver.props.onSubmitEditing();
+  assert.equal(focused, true);
+  assert.equal(f.saved.length, 0);
+});
+
+test('POD retains two-column quantities, outlined receiver fields and conditional rejection details', async () => {
+  const f = await podForm();
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Time and current location|Goods Location|Rejection reason/);
+  const accepted = nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Accepted quantity in Carton for MILK');
+  const quantities = nodes.find(node => node.type === 'View' && node.props.children?.some?.(child => child?.props?.children?.includes?.(accepted)));
+  assert.equal(quantities.props.style.flexDirection, 'row');
+  const receiver = nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Receiver name');
+  assert.equal(receiver.props.placeholder, undefined);
+  assert.equal(receiver.props.style[0].borderWidth, 1);
+  assert.ok(nodes.some(node => node.type === 'Text' && node.props.children === 'Receiver name' && node.props.style.position === 'absolute'));
+  accepted.props.onChangeText('6');
+  nodes = await f.render();
+  assert.match(text(nodes), /Rejection reason/);
+  assert.doesNotMatch(text(nodes), /Goods Location/);
+  const acceptAll = nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Accept all'));
+  acceptAll.props.onPress();
+  nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Goods Location|Rejection reason/);
+  const save = nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Submit'));
+  save.props.onPress();
+  await f.render();
+  assert.equal(f.saved.length, 1);
+  assert.equal(f.saved[0].draft.items[0].accepted, '10');
+  assert.equal(f.saved[0].draft.receivedBy, 'Jane');
+});
+
+test('queued PODs remain read-only after the layout refresh', async () => {
+  const f = await podForm('Pending');
+  const nodes = await f.render();
+  assert.ok(nodes.filter(node => node.type === 'TextInput').every(node => node.props.editable === false));
+  const save = nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Submit'));
+  assert.equal(save.props.disabled, true);
+  save.props.onPress();
+  await f.render();
+  assert.equal(f.saved.length, 0);
+});
+
+test('rejection picker searches, stores one reason, closes on selection and cancels without changes', async () => {
+  const f = await podForm();
+  f.initial.rejectionReasons.push('Expired');
+  let nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Rejected quantity in Carton for MILK').props.onChangeText('3');
+  nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'TextInput' && /Rejection details/.test(node.props.accessibilityLabel || '')), false);
+  assert.equal(button(nodes, 'Damage'), undefined);
+  button(nodes, 'Select rejection reason for MILK').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Search rejection reasons').props.onChangeText('exp');
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Damage'), undefined);
+  button(nodes, 'Expired').props.onPress();
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Close rejection reasons'), undefined);
+  assert.match(text(nodes), /Expired/);
+  button(nodes, 'Select rejection reason for MILK').props.onPress();
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Expired').props.accessibilityState.selected, true);
+  assert.equal(button(nodes, 'Damage').props.accessibilityState.selected, false);
+  button(nodes, 'Close rejection reasons').props.onPress();
+  nodes = await f.render();
+  assert.match(text(nodes), /Expired/);
+  assert.equal(f.saved.length, 0);
+});
+
+test('bulk reason dialog updates only rejected items and allows a per-item override', async () => {
+  const f = await podForm();
+  f.initial.items.push({ ...f.initial.items[0], id: 'SECOND', itemCode: 'OTHER' }, { ...f.initial.items[0], id: 'THIRD', itemCode: 'ACCEPTED' });
+  f.initial.rejectionReasons.push('Expired');
+  let nodes = await f.render();
+  for (const code of ['MILK', 'OTHER']) {
+    nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === `Rejected quantity in Carton for ${code}`).props.onChangeText('2');
+    nodes = await f.render();
+  }
+  button(nodes, 'Apply rejection reason to all').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Damage').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Select rejection reason for OTHER').props.onPress();
+  nodes = await f.render();
+  button(nodes, 'Expired').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Submit')).props.onPress();
+  await f.render();
+  assert.deepEqual(f.saved[0].draft.items.map(item => item.reason), ['Damage', 'Expired', undefined]);
+  assert.equal(f.saved[0].draft.goodsLocation, 'Still With Vehicle');
+  assert.doesNotMatch(text(nodes), /Goods Location/);
+});
+
+test('typing rejected adjusts accepted and switching back to accepted recalculates rejected', async () => {
+  const f = await podForm();
+  const quantity = (nodes, kind) => nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === `${kind} quantity in Carton for MILK`);
+  let nodes = await f.render();
+  assert.equal(quantity(nodes, 'Rejected').props.selectTextOnFocus, true);
+  quantity(nodes, 'Rejected').props.onChangeText('3');
+  nodes = await f.render();
+  assert.equal(quantity(nodes, 'Accepted').props.value, '7');
+  assert.equal(quantity(nodes, 'Rejected').props.value, '3');
+  assert.doesNotMatch(text(nodes), /Goods Location/);
+  quantity(nodes, 'Accepted').props.onChangeText('6');
+  nodes = await f.render();
+  assert.equal(quantity(nodes, 'Rejected').props.value, '4');
+  quantity(nodes, 'Rejected').props.onChangeText('');
+  nodes = await f.render();
+  assert.equal(quantity(nodes, 'Rejected').props.value, '');
+  assert.equal(quantity(nodes, 'Accepted').props.value, '6');
+  assert.equal(nodes.some(node => node.type === 'FieldError' && /between 0 and 10/.test(node.props.message || '')), false);
+  quantity(nodes, 'Rejected').props.onChangeText('13');
+  nodes = await f.render();
+  assert.equal(quantity(nodes, 'Accepted').props.value, '6');
+  assert.equal(quantity(nodes, 'Rejected').props.value, '');
+  assert.ok(nodes.some(node => node.type === 'FieldError' && /between 0 and 10/.test(node.props.message || '')));
+  quantity(nodes, 'Rejected').props.onChangeText('0');
+  nodes = await f.render();
+  assert.equal(quantity(nodes, 'Accepted').props.value, '10');
+  assert.doesNotMatch(text(nodes), /Goods Location|Rejection reason/);
+});
+
+test('signature dialog commits only on Done and cancellation preserves the previous signature', async () => {
+  const f = await podForm();
+  let nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'SignaturePad'), false);
+  button(nodes, 'Add signature').props.onPress();
+  nodes = await f.render();
+  assert.equal(button(nodes, 'Use signature').props.disabled, true);
+  nodes.find(node => node.type === 'SignaturePad').props.onChange('<svg>signed</svg>');
+  nodes = await f.render();
+  button(nodes, 'Use signature').props.onPress();
+  nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'SignaturePad'), false);
+  assert.equal(nodes.find(node => node.type === 'SvgXml').props.xml, '<svg>signed</svg>');
+  button(nodes, 'Replace signature').props.onPress();
+  nodes = await f.render();
+  nodes.find(node => node.type === 'SignaturePad').props.onChange('<svg>unfinished replacement</svg>');
+  button(nodes, 'Cancel signature').props.onPress();
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'SvgXml').props.xml, '<svg>signed</svg>');
+  assert.equal(f.saved.length, 0);
 });
 
 test('start action still uses the offline trip-action service and completed trips cannot create requests', async () => {
