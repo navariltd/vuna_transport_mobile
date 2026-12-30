@@ -107,7 +107,7 @@ async function stopActionsScreen({ pending = {}, statuses = ['Ready', 'Ready'] }
     ...h.dependencies,
     'expo-linking': { openURL() {} },
     './components': h.components,
-    './trip_map': { TripMap: 'TripMap' },
+    './map_model': load('src/features/trips/map_model.ts', {}),
     './task_model': model,
     '../../shared/theme': theme,
     './use_stop_navigation': { useStopNavigation: () => () => {} },
@@ -282,6 +282,87 @@ test('trip map loads the cached trip fullscreen, keeps the focused stop, and clo
   assert.deepEqual(h.routes, ['back']);
 });
 
+async function transportTaskScreen({ blocked = false, queued = false, submitted = false, taskType = 'Return Pickup', stopOverrides = {} } = {}) {
+  const h = harness(), calls = [];
+  h.dependencies['expo-router'].useLocalSearchParams = () => ({ tripName: 'TRIP/A', stopName: 'STOP/B', taskName: 'TASK' });
+  const model = load('src/features/trips/task_model.ts', {});
+  const task = { name: 'TASK', task_type: taskType, status: submitted ? 'Completed' : 'Ready', can_record_proof: !blocked, blocked_reason: blocked ? 'Awaiting approved stock movement' : undefined, reference_name: 'RR-1', party_name: 'Customer', items: [{ item_code: 'MILK', qty: 20, uom: 'Carton' }] };
+  const work = { source: 'server', trip: { name: 'TRIP/A', actual_start: '2026-12-30' }, pending: queued ? { TASK: 'Pending' } : {}, stop: { name: 'STOP/B', customer: 'Customer', customer_address: 'Kerogine, Meru', contact_details: { mobile_no: '0700000000' }, tasks: [task], ...stopOverrides } };
+  const proof = { name: 'POD', task: 'TASK', docstatus: submitted ? 1 : 0, reference_name: 'RR-1', items: [{ source_row: 'ROW', item_code: 'MILK', item_name: 'Milk', batch_no: 'B1', planned_qty: 20, qty: 18, uom: 'Carton' }] };
+  const components = load('src/features/trips/task_components.tsx', {
+    ...h.dependencies,
+    'expo-linking': { openURL: url => calls.push(url) },
+    './components': h.components,
+    './map_model': load('src/features/trips/map_model.ts', {}),
+    './task_model': model,
+    '../../shared/theme': theme,
+    './use_stop_navigation': { useStopNavigation: (tripName, stop) => () => calls.push({ tripName, stopName: stop.name }) },
+  });
+  const screen = load('src/features/trips/task_detail_screen.tsx', {
+    ...h.dependencies,
+    '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
+    './components': h.components,
+    './task_components': components,
+    './task_model': model,
+    './task_repository': { loadStopWork: async () => work },
+    '../../offline/transport_proof_repository': { loadTransportProof: async () => ({ data: proof }) },
+    '../../shared/theme': theme,
+    '../proof-of-delivery/stop_proof_link': { StopProofLink: 'StopProofLink' },
+    '../../offline/use_trip_work_refresh': { useTripWorkRefresh: callback => h.dependencies.react.useEffect(() => { void callback(); }, [callback]) },
+  }).default;
+  return { ...h, calls, render: () => h.render(screen) };
+}
+
+test('return collection matches delivery details with an on-demand map and one orange confirmation footer', async () => {
+  const f = await transportTaskScreen();
+  const nodes = await f.render();
+  assert.match(text(nodes), /RR-1/);
+  assert.match(text(nodes), /Customer/);
+  assert.match(text(nodes), /Milk/);
+  assert.match(text(nodes), /20\s+Carton/);
+  assert.equal(nodes.some(node => node.type === 'TripMap'), false);
+  const confirm = nodes.find(node => node.type === 'Pressable' && node.props.children?.some?.(child => child?.props?.children === 'Confirm collection'));
+  assert.equal(confirm.props.style.backgroundColor, theme.colors.primary);
+  confirm.props.onPress();
+  assert.equal(f.routes[0], '/trips/TRIP%2FA/transfers/STOP%2FB?taskName=TASK');
+  button(nodes, 'View pickup address on map').props.onPress();
+  assert.equal(f.routes[1].pathname, '/trips/[tripName]/map');
+  assert.equal(f.routes[1].params.focusStop, 'STOP/B');
+  button(nodes, 'Open directions').props.onPress();
+  assert.deepEqual(f.calls[0], { tripName: 'TRIP/A', stopName: 'STOP/B' });
+  button(nodes, 'Call stop contact').props.onPress();
+  assert.equal(f.calls[1], 'tel:0700000000');
+  assert.equal(button(nodes, 'Stop actions'), undefined);
+});
+
+test('collection redesign preserves blocked, queued and submitted proof safeguards', async () => {
+  for (const state of [{ blocked: true }, { queued: true }, { submitted: true }]) {
+    const f = await transportTaskScreen(state);
+    const nodes = await f.render();
+    assert.ok(!nodes.some(node => node.type === 'Text' && node.props.children === 'Confirm collection'));
+    if (state.blocked) assert.match(text(nodes), /Awaiting approved stock movement/);
+    if (state.queued) {
+      assert.match(text(nodes), /Handover saved on this device/);
+      const sync = nodes.find(node => node.type === 'Pressable' && node.props.children?.props?.children === 'Open Sync Center');
+      sync.props.onPress();
+      assert.equal(f.routes[0], '/sync-center');
+    }
+    if (state.submitted) {
+      assert.match(text(nodes), /Handover recorded/);
+      assert.equal(nodes.find(node => node.type === 'StopProofLink').props.serverName, 'POD');
+    }
+  }
+});
+
+test('pickup direction availability follows address or coordinates without inventing a destination', async () => {
+  for (const coordinates of [false, true]) {
+    const f = await transportTaskScreen({ stopOverrides: { customer_address: '', ...(coordinates ? { lat: 0.05, lng: 37.65 } : {}) } });
+    const nodes = await f.render();
+    assert.equal(Boolean(button(nodes, 'Open directions')), coordinates);
+    assert.equal(button(nodes, 'View pickup address on map').props.disabled, !coordinates);
+  }
+});
+
 async function deliveryNoteScreen(stopOverrides = {}) {
   const h = harness();
   h.dependencies['expo-router'].useLocalSearchParams = () => ({ tripName: 'TRIP/A', stopName: 'STOP/B' });
@@ -336,10 +417,11 @@ test('Delivery Note directions support coordinates alone and hide when neither a
   }
 });
 
-async function podForm(queuedStatus, onSubmit) {
+async function podForm(queuedStatus, onSubmit, mode = 'customer') {
   const h = harness();
   const model = load('src/features/proof-of-delivery/form_model.ts', {});
   const initial = model.customerForm({ customer: 'Customer', delivery_note: 'DN', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'ROW', item_code: 'MILK', ordered_qty: 10, delivered_qty: 10, uom: 'Carton' }] });
+  initial.mode = mode;
   const saved = [];
   const keyboardEvents = [];
   const form = load('src/features/proof-of-delivery/pod_form.tsx', {
@@ -499,6 +581,37 @@ test('queued PODs remain read-only after the layout refresh', async () => {
   save.props.onPress();
   await f.render();
   assert.equal(f.saved.length, 0);
+});
+
+test('pickup uncollected quantity is visibly calculated and the collected/requested summary updates live', async () => {
+  const f = await podForm(undefined, undefined, 'pickup');
+  f.initial.items[0].sourceDocument = 'MAT-DN-2026-00132';
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Requested:|Source:/);
+  assert.ok(nodes.some(node => node.type === 'Text' && [node.props.children].flat(Infinity).join('') === 'MILK · MAT-DN-2026-00132'));
+  const calculatedLabel = 'Uncollected quantity (calculated) in Carton for MILK';
+  const calculated = nodes.find(node => node.props.accessibilityLabel === calculatedLabel);
+  assert.equal(calculated.type, 'Text');
+  assert.equal(calculated.props.accessibilityState.disabled, true);
+  assert.equal(calculated.props.style[1].backgroundColor, theme.colors.divider);
+  assert.equal(calculated.props.style[1].color, theme.colors.muted);
+  assert.ok(!nodes.some(node => node.type === 'TextInput' && /Uncollected/.test(node.props.accessibilityLabel || '')));
+  const collected = nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Collected quantity in Carton for MILK');
+  assert.equal(collected.props.editable, true);
+  collected.props.onChangeText('6');
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.props.accessibilityLabel === calculatedLabel).props.children, 4);
+  const calculatedStyle = Object.assign({}, ...nodes.find(node => node.props.accessibilityLabel === calculatedLabel).props.style.filter(Boolean));
+  assert.equal(calculatedStyle.backgroundColor, theme.colors.warningSoft);
+  assert.equal(calculatedStyle.color, theme.colors.warning);
+  const collectedStyle = Object.assign({}, ...nodes.find(node => node.type === 'TextInput' && node.props.accessibilityLabel === 'Collected quantity in Carton for MILK').props.style.filter(Boolean));
+  assert.equal(collectedStyle.backgroundColor, theme.colors.successSoft);
+  assert.equal(collectedStyle.color, theme.colors.success);
+  assert.match(text(nodes), /Collected\s+6\s+of\s+10\s+Carton/);
+  collected.props.onChangeText('');
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.props.accessibilityLabel === calculatedLabel).props.children, '—');
+  assert.match(text(nodes), /Collected\s+—\s+of\s+10\s+Carton/);
 });
 
 test('rejection picker searches, stores one reason, closes on selection and cancels without changes', async () => {

@@ -155,19 +155,22 @@ export function PODForm({ initial, initialSignature, initialPhoto, initialPhotos
         {draft.items.map((item) => {
           const rejected = rejectedQuantity(item, draft.mode);
           const missing = Math.max(item.planned - Number(item.accepted) - rejected, 0);
+          const collected = item.accepted.trim() && Number.isFinite(Number(item.accepted)) && Number(item.accepted) >= 0 && Number(item.accepted) <= item.planned ? Number(item.accepted) : undefined;
+          const uncollected = collected !== undefined ? Number((item.planned - collected).toFixed(6)) : undefined;
           return <View key={item.id} style={styles.item}>
-            <View style={styles.row}><View style={styles.flex}><Text style={styles.label}>{item.itemName || item.itemCode}</Text><Text style={styles.itemMeta}>{item.itemCode}{item.batch ? ` · Batch ${item.batch}` : ''}</Text></View><Text style={styles.planned}>of {item.planned} {item.uom}</Text></View>
-            {item.sourceDocument ? <Text style={styles.itemMeta}>Source: {item.sourceDocument}</Text> : null}
+            <View style={styles.row}><View style={styles.flex}><Text style={styles.label}>{item.itemName || item.itemCode}</Text><Text style={styles.itemMeta}>{item.itemCode}{item.batch ? ` · Batch ${item.batch}` : ''}{pickup && item.sourceDocument ? ` · ${item.sourceDocument}` : ''}</Text></View>{!pickup ? <Text style={styles.planned}>of {item.planned} {item.uom}</Text> : null}</View>
+            {!pickup && item.sourceDocument ? <Text style={styles.itemMeta}>Source: {item.sourceDocument}</Text> : null}
             <View style={styles.quantities}>
-              <View style={styles.flex}><Text style={styles.quantityLabel}>{pickup ? 'Collected' : 'Accepted'}</Text><TextInput onFocus={keyboardScroll.onFocusCapture} onBlur={keyboardScroll.onBlurCapture} editable={!readOnly} accessibilityLabel={`${pickup ? 'Collected' : 'Accepted'} quantity in ${item.uom} for ${item.itemCode}`} keyboardType="decimal-pad" selectTextOnFocus value={item.accepted} onChangeText={(accepted) => update(item.id, { accepted })} style={[styles.quantity, errors[`quantity.${item.id}`] && styles.invalid]} /><FieldError message={errors[`quantity.${item.id}`]} /></View>
+              <View style={styles.flex}><Text style={styles.quantityLabel}>{pickup ? 'Collected' : 'Accepted'}</Text><TextInput onFocus={keyboardScroll.onFocusCapture} onBlur={keyboardScroll.onBlurCapture} editable={!readOnly} accessibilityLabel={`${pickup ? 'Collected' : 'Accepted'} quantity in ${item.uom} for ${item.itemCode}`} keyboardType="decimal-pad" selectTextOnFocus value={item.accepted} onChangeText={(accepted) => update(item.id, { accepted })} style={[styles.quantity, pickup && styles.pickupEditableQuantity, pickup && Number(collected) > 0 && styles.collectedQuantity, errors[`quantity.${item.id}`] && styles.invalid]} /><FieldError message={errors[`quantity.${item.id}`]} /></View>
               <View style={styles.divider} />
-              <View style={styles.flex}><Text style={styles.quantityLabel}>{pickup ? 'Uncollected' : 'Rejected'}</Text>{!pickup ? <TextInput onFocus={keyboardScroll.onFocusCapture} onBlur={keyboardScroll.onBlurCapture} editable={!readOnly} accessibilityLabel={`Rejected quantity in ${item.uom} for ${item.itemCode}`} keyboardType="decimal-pad" selectTextOnFocus value={item.recordMissing ? item.rejected : rejectedEdits[item.id] ?? (item.accepted.trim() && Number.isFinite(rejected) ? String(rejected) : '')} onChangeText={(value) => {
+              <View style={styles.flex}><View style={styles.calculatedLabel}><Text style={styles.quantityLabel}>{pickup ? 'Uncollected' : 'Rejected'}</Text>{pickup ? <Ionicons accessible={false} name="lock-closed-outline" size={12} color={colors.muted} /> : null}</View>{!pickup ? <TextInput onFocus={keyboardScroll.onFocusCapture} onBlur={keyboardScroll.onBlurCapture} editable={!readOnly} accessibilityLabel={`Rejected quantity in ${item.uom} for ${item.itemCode}`} keyboardType="decimal-pad" selectTextOnFocus value={item.recordMissing ? item.rejected : rejectedEdits[item.id] ?? (item.accepted.trim() && Number.isFinite(rejected) ? String(rejected) : '')} onChangeText={(value) => {
                 const inputError = value.trim() ? rejectedQuantityInputError(item, value) : undefined;
                 update(item.id, editRejectedQuantity(item, draft.mode, value));
                 setRejectedEdits((current) => ({ ...current, [item.id]: inputError ? '' : value }));
                 setErrors((current) => ({ ...current, [`rejected.${item.id}`]: inputError || '' }));
-              }} style={[styles.quantity, rejected > 0 && styles.danger, (errors[`rejected.${item.id}`] || errors[`quantity.${item.id}`]) && styles.invalid]} /> : <Text style={[styles.quantity, styles.calculatedQuantity]}>{Number.isFinite(missing) ? missing : '—'}</Text>}<FieldError message={errors[`rejected.${item.id}`]} /></View>
+              }} style={[styles.quantity, rejected > 0 && styles.danger, (errors[`rejected.${item.id}`] || errors[`quantity.${item.id}`]) && styles.invalid]} /> : <Text accessibilityLabel={`Uncollected quantity (calculated) in ${item.uom} for ${item.itemCode}`} accessibilityState={{ disabled: true }} style={[styles.quantity, styles.calculatedQuantity, Number(uncollected) > 0 && styles.uncollectedQuantity]}>{uncollected ?? '—'}</Text>}<FieldError message={errors[`rejected.${item.id}`]} /></View>
             </View>
+            {pickup ? <Text accessibilityLiveRegion="polite" style={styles.pickupProgress}>Collected {collected ?? '—'} of {item.planned} {item.uom}</Text> : null}
             {draft.mode === 'depot' ? <Pressable disabled={readOnly || busy} style={styles.link} onPress={() => update(item.id, { recordMissing: !item.recordMissing, rejected: String(Number.isFinite(rejected) ? rejected : 0) })}><Text style={styles.linkText}>{item.recordMissing ? 'All goods accounted for' : 'Record missing / unaccounted goods'}</Text></Pressable> : null}
             {item.recordMissing ? <Text style={styles.muted}>Unaccounted: {Number.isFinite(missing) ? missing : '—'} {item.uom}. Explain this in Remarks.</Text> : null}
             {rejected > 0 ? <View style={styles.reasons}>
@@ -224,7 +227,14 @@ const styles = StyleSheet.create({
   planned: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 12, lineHeight: 17, maxWidth: '40%', textAlign: 'right' },
   quantityLabel: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 12 },
   quantities: { flexDirection: 'row', marginTop: 4, alignItems: 'flex-start' }, divider: { backgroundColor: colors.divider, width: 1, alignSelf: 'stretch', marginHorizontal: 12 },
-  quantity: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 20, borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: 6, minHeight: 44 }, calculatedQuantity: { textAlignVertical: 'center' }, danger: { color: colors.danger },
+  quantity: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 20, borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: 6, minHeight: 44 },
+  calculatedQuantity: { textAlignVertical: 'center', color: colors.muted, backgroundColor: colors.divider, borderBottomWidth: 0, borderRadius: 6, paddingHorizontal: 10 },
+  pickupEditableQuantity: { borderRadius: 6, paddingHorizontal: 10 },
+  collectedQuantity: { backgroundColor: colors.successSoft, color: colors.success },
+  uncollectedQuantity: { backgroundColor: colors.warningSoft, color: colors.warning },
+  calculatedLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
+  pickupProgress: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 12, lineHeight: 18, marginTop: 8 },
+  danger: { color: colors.danger },
   bulkReasons: { marginBottom: 12 }, reasonSummary: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
   reasonValue: { marginTop: 4 },
   reasonDialogHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
