@@ -321,6 +321,142 @@ test('material request preserves an existing queued request instead of replacing
 });
 const button = (nodes, label) => nodes.find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label);
 
+function incidentsScreen({ offline = false, pending = null, operationId } = {}) {
+  const h = harness();
+  const state = { offline, pending, saves: [], resolves: [], reads: [], session: {}, data: {
+    trip: { name: 'TRIP/A', vehicle: 'KDT 900Y' }, incident_types: ['Accident', 'Breakdown'], severities: ['Low', 'Medium', 'High', 'Critical'],
+    incidents: [{ name: 'VI-1', incident_type: 'Breakdown', description: 'Engine stopped', severity: 'High', resolution_status: 'Open', vehicle_immobilized: 1 }, { name: 'VI-2', incident_type: 'Accident', description: 'Reviewed', severity: 'Low', resolution_status: 'Resolved' }],
+  } };
+  const deps = { ...h.dependencies, 'react-native': { ...native,
+    BackHandler: { addEventListener: (_name, callback) => { state.back = callback; return { remove: () => { state.back = null; } }; } },
+    Alert: { alert: (...args) => { state.alert = args; } },
+  } };
+  const picker = load('src/features/requests/incident_choice_dialog.tsx', { ...deps, '../../shared/safe_screen': { SafeScreen: 'SafeScreen' }, '../../shared/theme': theme });
+  const screen = load('src/app/trips/[tripName]/incidents.tsx', {
+    ...deps,
+    'expo-router': { useLocalSearchParams: () => ({ tripName: 'TRIP/A', operationId }), router: { push: route => h.routes.push(route) } },
+    '../../../features/requests/components': { RequestScreen: ({ children, footer, error, title, onRefresh, onBack }) => jsx('IncidentRequest', { title, onRefresh, onBack, children: [jsx('Text', { children: error }), children, footer] }), SubmitButton: 'SubmitButton' },
+    '../../../features/requests/incident_choice_dialog': picker,
+    '../../../features/trips/api': { resolveTripIncident: async (...args) => { state.resolves.push(args); } },
+    '../../../shared/theme': theme,
+    '../../../auth/session': { getSession: async () => state.session },
+    '../../../offline/connectivity': { useConnectivity: () => ({ isOffline: state.offline }) },
+    '../../../offline/driver_request_repository': {
+      loadDriverIncidents: async (...args) => { state.reads.push(args); if (state.loadError) throw Error(state.loadError); return state.data; },
+      pendingDriverAction: async () => state.pending,
+      reviewDriverAction: async () => state.pending,
+      saveDriverAction: async (...args) => {
+        state.saves.push(args);
+        if (state.saveHook) await state.saveHook();
+        return { operationId: 'PRIVATE-INCIDENT-ID', status: 'Pending', draft: { payload: args[2], evidencePhotos: args[3] } };
+      },
+    },
+    '../../../offline/evidence': { normalizeEvidencePhotos: photos => photos || [] },
+    '../../../features/proof-of-delivery/submitted_evidence': { SubmittedEvidence: 'SubmittedEvidence' },
+    '../../../features/requests/incident_photo': { IncidentEvidenceReview: 'IncidentEvidenceReview', IncidentPhotoPicker: 'IncidentPhotoPicker' },
+  }).default;
+  return { state, routes: h.routes, render: () => h.render(screen) };
+}
+const incidentSubmit = nodes => nodes.find(node => node.type === 'SubmitButton');
+
+test('incident history and reporting are separate, with server choices in dialogs and fresh pull refresh', async () => {
+  const f = incidentsScreen();
+  let nodes = await f.render();
+  assert.doesNotMatch(text(nodes), /Downloaded incident choices|Current location is recorded|What happened\?/);
+  assert.equal(incidentSubmit(nodes).props.label, 'Report incident');
+  assert.ok(button(nodes, 'Resolve VI-1'));
+  assert.equal(button(nodes, 'Resolve VI-2'), undefined);
+  await nodes.find(node => node.type === 'IncidentRequest').props.onRefresh();
+  assert.deepEqual(f.state.reads.at(-1), ['TRIP/A', true]);
+  incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'IncidentRequest').props.title, 'Report incident');
+  assert.equal(incidentSubmit(nodes).props.pinned, true);
+  assert.equal(incidentSubmit(nodes).props.label, 'Submit');
+  assert.doesNotMatch(text(nodes), /Engine stopped|Reported incidents/);
+  button(nodes, 'Incident type').props.onPress(); nodes = await f.render();
+  button(nodes, 'Breakdown').props.onPress(); nodes = await f.render();
+  assert.equal(nodes.some(node => node.type === 'Modal'), false);
+  button(nodes, 'Severity').props.onPress(); nodes = await f.render();
+  button(nodes, 'Critical').props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /Breakdown|Critical/);
+  assert.equal(nodes.find(node => node.type === 'IncidentPhotoPicker').props.compact, true);
+});
+
+test('incident submit keeps evidence and impact flags, blocks photo-busy and repeated taps, then becomes read-only', async () => {
+  const f = incidentsScreen({ offline: true });
+  let nodes = await f.render(); incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  await incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /Select what happened/);
+  button(nodes, 'Incident type').props.onPress(); nodes = await f.render(); button(nodes, 'Accident').props.onPress(); nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput').props.onChangeText('Minor collision');
+  button(nodes, 'Cargo affected').props.onPress();
+  const picker = nodes.find(node => node.type === 'IncidentPhotoPicker');
+  picker.props.onChange([{ id: 'PHOTO-1', uri: 'file://photo', filename: 'photo.jpg' }]);
+  picker.props.onBusyChange(true); nodes = await f.render();
+  assert.equal(incidentSubmit(nodes).props.disabled, true);
+  await incidentSubmit(nodes).props.onPress(); assert.equal(f.state.saves.length, 0);
+  picker.props.onBusyChange(false); nodes = await f.render();
+  let finish; f.state.saveHook = () => new Promise(resolve => { finish = resolve; });
+  const first = incidentSubmit(nodes).props.onPress();
+  await incidentSubmit(nodes).props.onPress();
+  assert.equal(f.state.saves.length, 1);
+  assert.equal(f.state.saves[0][0], 'report_incident');
+  assert.equal(f.state.saves[0][2].cargo_affected, true);
+  assert.equal(f.state.saves[0][2].description, 'Minor collision');
+  assert.equal(f.state.saves[0][3][0].id, 'PHOTO-1');
+  finish(); await first; nodes = await f.render();
+  assert.match(text(nodes), /Read-only|Saved offline/);
+  assert.doesNotMatch(text(nodes), /PRIVATE-INCIDENT-ID|Synced|Open Sync Center/);
+  assert.equal(incidentSubmit(nodes), undefined);
+  assert.equal(nodes.find(node => node.type === 'IncidentEvidenceReview').props.photos[0].id, 'PHOTO-1');
+});
+
+test('incident save failure retains the draft, while Back requires confirmation before discarding', async () => {
+  const f = incidentsScreen(); let nodes = await f.render();
+  incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  button(nodes, 'Incident type').props.onPress(); nodes = await f.render(); button(nodes, 'Breakdown').props.onPress(); nodes = await f.render();
+  nodes.find(node => node.type === 'TextInput').props.onChangeText('Engine overheating');
+  f.state.saveHook = async () => { throw Error('Storage unavailable'); };
+  nodes = await f.render(); await incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /Storage unavailable/);
+  assert.equal(nodes.find(node => node.type === 'TextInput').props.value, 'Engine overheating');
+  f.state.back();
+  assert.equal(f.state.alert[0], 'Discard changes?');
+  nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'IncidentRequest').props.title, 'Report incident');
+  f.state.alert[2].find(action => action.text === 'Discard').onPress(); nodes = await f.render();
+  assert.equal(incidentSubmit(nodes).props.label, 'Report incident');
+});
+
+test('incident resolution remains online-only and uses a keyboard-aware editor rather than the old sheet', async () => {
+  const f = incidentsScreen({ offline: true }); let nodes = await f.render();
+  button(nodes, 'Resolve VI-1').props.onPress(); nodes = await f.render();
+  assert.match(text(nodes), /Connect to the internet/);
+  assert.equal(incidentSubmit(nodes).props.label, 'Report incident');
+  f.state.offline = false; nodes = await f.render(); button(nodes, 'Resolve VI-1').props.onPress(); nodes = await f.render();
+  assert.equal(nodes.find(node => node.type === 'IncidentRequest').props.title, 'Resolve incident');
+  assert.equal(nodes.some(node => node.type === 'Modal'), false);
+  nodes.find(node => node.type === 'TextInput').props.onChangeText('Vehicle repaired'); nodes = await f.render();
+  f.state.session = null; await incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  assert.equal(f.state.resolves.length, 0);
+  assert.match(text(nodes), /online sign-in/);
+  f.state.session = {}; await incidentSubmit(nodes).props.onPress(); nodes = await f.render();
+  assert.deepEqual(f.state.resolves, [['TRIP/A', 'VI-1', 'Vehicle repaired']]);
+  assert.equal(incidentSubmit(nodes).props.label, 'Report incident');
+});
+
+test('saved incident review stays available when history fails and attention links only to Sync Center', async () => {
+  const pending = { operationId: 'PRIVATE-ID', status: 'Needs Attention', lastError: 'Vehicle reassigned', draft: { payload: { incident_type: 'Breakdown', description: 'Engine stopped' } } };
+  const f = incidentsScreen({ pending, operationId: 'PRIVATE-ID' });
+  f.state.loadError = 'Offline';
+  const nodes = await f.render();
+  assert.match(text(nodes), /Read-only|Needs attention|Vehicle reassigned/);
+  assert.doesNotMatch(text(nodes), /PRIVATE-ID/);
+  assert.equal(incidentSubmit(nodes), undefined);
+  nodes.find(node => node.type === 'Pressable' && node.props.children?.[0]?.props?.children === 'Review sync issue').props.onPress();
+  assert.deepEqual(f.routes, ['/sync-center']);
+});
+
 async function profileScreen() {
   const h = harness();
   const state = { calls: [], events: [], profile: { linked: true, driver: { name: 'DRIVER-1', full_name: 'A Driver', status: 'Active', cell_number: '0700000000', license_number: 'LIC-1', expiry_date: '2027-12-31', employee_details: { company: 'A company with a long legal name', designation: 'Driver' } } } };

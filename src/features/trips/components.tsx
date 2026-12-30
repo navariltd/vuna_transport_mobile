@@ -7,12 +7,12 @@ import { ConnectivityBadge } from '../../offline/components';
 import { colors, radius, spacing } from '../../shared/theme';
 import type { DeliveryStop } from './types';
 
-export function ScreenHeader({ title, back = false, right }: { title: string; back?: boolean; right?: ReactNode }) {
+export function ScreenHeader({ title, back = false, right, onBack }: { title: string; back?: boolean; right?: ReactNode; onBack?: () => void }) {
   const router = useRouter();
   return (
     <View style={styles.header}>
       {back ? (
-        <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={() => router.back()} style={styles.back}>
+        <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={onBack || (() => router.back())} style={styles.back}>
           <Ionicons color={colors.ink} name="chevron-back" size={24} />
         </Pressable>
       ) : null}

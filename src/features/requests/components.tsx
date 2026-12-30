@@ -13,6 +13,7 @@ export function RequestScreen({
   footer,
   keyboardScrollOffset = 0,
   loading,
+  onBack,
   onRefresh,
   title,
 }: {
@@ -21,6 +22,7 @@ export function RequestScreen({
   footer?: ReactNode;
   keyboardScrollOffset?: number;
   loading?: boolean;
+  onBack?: () => void;
   onRefresh?: () => Promise<unknown>;
   title: string;
 }) {
@@ -67,7 +69,7 @@ export function RequestScreen({
       ref={scrollRef}
       scrollEventThrottle={16}
     >
-      <ScreenHeader back title={title} />
+      <ScreenHeader back title={title} onBack={onBack} />
       {error || refreshError ? <TaskErrorBanner message={error || refreshError} /> : null}
       {children}
     </ScrollView>
@@ -117,8 +119,8 @@ export function OptionList({
   })}</View>;
 }
 
-export function SubmitButton({ label, loading, onPress, pinned = false }: { label: string; loading?: boolean; onPress: () => void; pinned?: boolean }) {
-  return <Pressable accessibilityRole="button" disabled={loading} onPress={onPress} style={[styles.submit, pinned && styles.pinnedSubmit, loading && styles.disabled]}>
+export function SubmitButton({ label, loading, disabled = false, onPress, pinned = false }: { label: string; loading?: boolean; disabled?: boolean; onPress: () => void; pinned?: boolean }) {
+  return <Pressable accessibilityRole="button" disabled={loading || disabled} onPress={onPress} style={[styles.submit, pinned && styles.pinnedSubmit, (loading || disabled) && styles.disabled]}>
     {loading ? <ActivityIndicator color={colors.surface} /> : <><Text style={styles.submitText}>{label}</Text><Ionicons color={colors.surface} name="arrow-forward" size={19} /></>}
   </Pressable>;
 }
