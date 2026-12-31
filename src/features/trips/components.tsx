@@ -7,12 +7,12 @@ import { ConnectivityBadge } from '../../offline/components';
 import { colors, radius, spacing } from '../../shared/theme';
 import type { DeliveryStop } from './types';
 
-export function ScreenHeader({ title, back = false, right }: { title: string; back?: boolean; right?: ReactNode }) {
+export function ScreenHeader({ title, back = false, right, onBack }: { title: string; back?: boolean; right?: ReactNode; onBack?: () => void }) {
   const router = useRouter();
   return (
     <View style={styles.header}>
       {back ? (
-        <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={() => router.back()} style={styles.back}>
+        <Pressable accessibilityLabel="Go back" hitSlop={12} onPress={onBack || (() => router.back())} style={styles.back}>
           <Ionicons color={colors.ink} name="chevron-back" size={24} />
         </Pressable>
       ) : null}
@@ -36,13 +36,13 @@ export function StatusBadge({ status }: { status?: string }) {
   );
 }
 
-export function TripProgress({ completed, total }: { completed: number; total: number }) {
+export function TripProgress({ completed, total, showPercentage = true }: { completed: number; total: number; showPercentage?: boolean }) {
   const percentage = total ? Math.min(Math.max(completed / total, 0), 1) : 0;
   return (
-    <View>
+    <View accessible accessibilityRole="progressbar" accessibilityLabel="Trip progress" accessibilityValue={{ min: 0, max: 100, now: Math.round(percentage * 100), text: `${completed} of ${total} stops completed` }}>
       <View style={styles.progressLabels}>
         <Text style={styles.progressText}>{completed} of {total} stops completed</Text>
-        <Text style={styles.progressText}>{Math.round(percentage * 100)}%</Text>
+        {showPercentage ? <Text style={styles.progressText}>{Math.round(percentage * 100)}%</Text> : null}
       </View>
       <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${percentage * 100}%` }]} /></View>
     </View>
@@ -55,13 +55,13 @@ export function SemiCircleTripProgress({ completed, total }: { completed: number
   const arcLength = Math.PI * radius;
 
   return (
-    <View accessibilityLabel={`${completed} of ${total} stops completed`} style={styles.semiCircleProgress}>
-      <Svg height={76} width={132}>
+    <View accessible accessibilityRole="progressbar" accessibilityLabel="Trip progress" accessibilityValue={{ min: 0, max: 100, now: Math.round(percentage * 100), text: `${completed} of ${total} stops completed` }} style={styles.semiCircleProgress}>
+      <Svg accessible={false} height={76} width={132}>
         <Path d="M 8 66 A 58 58 0 0 1 124 66" fill="none" stroke={colors.divider} strokeLinecap="round" strokeWidth={9} />
         <Path
           d="M 8 66 A 58 58 0 0 1 124 66"
           fill="none"
-          stroke={percentage >= 1 ? colors.success : colors.ink}
+          stroke={percentage >= 1 ? colors.success : colors.primary}
           strokeDasharray={`${arcLength} ${arcLength}`}
           strokeDashoffset={arcLength * (1 - percentage)}
           strokeLinecap="round"
@@ -70,7 +70,7 @@ export function SemiCircleTripProgress({ completed, total }: { completed: number
       </Svg>
       <View pointerEvents="none" style={styles.semiCircleLabel}>
         <Text style={styles.semiCircleValue}>{completed}/{total}</Text>
-        <Text style={styles.semiCircleCaption}>STOPS</Text>
+        <Text style={styles.semiCircleCaption}>{total === 1 ? 'STOP' : 'STOPS'}</Text>
       </View>
     </View>
   );
@@ -79,29 +79,33 @@ export function SemiCircleTripProgress({ completed, total }: { completed: number
 export function DeliveryStopCard({
   stop,
   current,
+  next = false,
   onPress,
 }: {
   stop: DeliveryStop;
   current?: boolean;
+  next?: boolean;
   onPress: () => void;
 }) {
   const address = formatAddress(stop);
+  const finished = Boolean(stop.visited);
   return (
-    <Pressable onPress={onPress} style={[styles.stopCard, current && styles.currentStop]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.stopCard, finished && styles.finishedStop, current && styles.currentStop, pressed && styles.stopPressed]}>
       <View style={styles.stopSequence}>
-        <Text style={styles.stopNumber}>{stop.idx}</Text>
-        <View style={[styles.stopLine, stop.visited ? styles.stopLineCompleted : null]} />
+        <View style={[styles.stopNumberFrame, current && styles.currentStopNumber]}><Text style={[styles.stopNumber, current && styles.currentStopNumberText]}>{stop.idx}</Text></View>
+        <View accessible={false} style={[styles.stopLine, finished && styles.stopLineCompleted]} />
       </View>
       <View style={styles.stopBody}>
+        {next ? <Text style={styles.nextStopLabel}>Next stop</Text> : null}
         <View style={styles.stopHeading}>
-          <Text numberOfLines={1} style={styles.stopCustomer}>{stop.customer || stop.location_label || 'Depot delivery'}</Text>
+          <Text style={[styles.stopCustomer, finished && styles.finishedStopCustomer]}>{stop.customer || stop.location_label || 'Depot delivery'}</Text>
           <StatusBadge status={stop.delivery_status} />
         </View>
         <Text style={styles.stopAddress}>{address || 'Delivery address unavailable'}</Text>
         {stop.estimated_arrival ? <Text style={styles.stopTime}>Expected {formatDateTime(stop.estimated_arrival)}</Text> : null}
         {stop.delivery_note ? <Text style={styles.stopNote}>{stop.delivery_note}</Text> : null}
       </View>
-      <Ionicons color={colors.faint} name="chevron-forward" size={20} />
+      <Ionicons accessible={false} color={current ? colors.primary : colors.muted} name="chevron-forward" size={20} />
     </Pressable>
   );
 }
@@ -152,29 +156,36 @@ const styles = StyleSheet.create({
   badge: { backgroundColor: colors.warningSoft, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
   badgeSuccess: { backgroundColor: colors.successSoft },
   badgeDanger: { backgroundColor: colors.dangerSoft },
-  badgeText: { color: colors.warning, fontFamily: 'Inter_600SemiBold', fontSize: 11 },
+  badgeText: { color: colors.warning, fontFamily: 'Inter_600SemiBold', fontSize: 12 },
   badgeSuccessText: { color: colors.success },
   badgeDangerText: { color: colors.danger },
-  progressLabels: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  progressText: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 12 },
+  progressLabels: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', marginBottom: 8 },
+  progressText: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 13 },
   progressTrack: { backgroundColor: colors.divider, borderRadius: 4, height: 6, overflow: 'hidden' },
-  progressFill: { backgroundColor: colors.ink, borderRadius: 4, height: 6 },
+  progressFill: { backgroundColor: colors.primary, borderRadius: 4, height: 6 },
   semiCircleProgress: { height: 76, position: 'relative', width: 132 },
   semiCircleLabel: { alignItems: 'center', bottom: 2, left: 0, position: 'absolute', right: 0 },
   semiCircleValue: { color: colors.ink, fontFamily: 'Inter_700Bold', fontSize: 21 },
   semiCircleCaption: { color: colors.muted, fontFamily: 'Inter_600SemiBold', fontSize: 9, letterSpacing: 1, marginTop: 1 },
-  stopCard: { alignItems: 'flex-start', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radius.md, borderWidth: 1, flexDirection: 'row', marginBottom: 12, padding: 16 },
-  currentStop: { borderColor: colors.ink, borderWidth: 1.5 },
-  stopSequence: { alignItems: 'center', marginRight: 12 },
-  stopNumber: { backgroundColor: colors.ink, borderRadius: 15, color: colors.surface, fontFamily: 'Inter_700Bold', fontSize: 12, lineHeight: 30, overflow: 'hidden', textAlign: 'center', width: 30 },
-  stopLine: { backgroundColor: colors.divider, flex: 1, marginTop: 7, minHeight: 36, width: 2 },
+  stopCard: { alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 12, borderWidth: 1, flexDirection: 'row', marginBottom: 8, minHeight: 80, padding: 12 },
+  finishedStop: { borderColor: colors.divider },
+  currentStop: { borderColor: colors.primary },
+  stopPressed: { backgroundColor: colors.primarySoft },
+  stopSequence: { alignItems: 'center', alignSelf: 'stretch', marginRight: 12 },
+  stopLine: { backgroundColor: colors.divider, flex: 1, marginTop: 8, minHeight: 36, width: 2 },
   stopLineCompleted: { backgroundColor: colors.success },
-  stopBody: { flex: 1 },
-  stopHeading: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between' },
-  stopCustomer: { color: colors.ink, flex: 1, fontFamily: 'Inter_600SemiBold', fontSize: 15 },
-  stopAddress: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 13, lineHeight: 19, marginTop: 8 },
-  stopTime: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 7 },
-  stopNote: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 7 },
+  stopNumberFrame: { alignItems: 'center', backgroundColor: colors.divider, borderRadius: 8, justifyContent: 'center', minHeight: 32, minWidth: 32, padding: 4 },
+  currentStopNumber: { backgroundColor: colors.primarySoft },
+  stopNumber: { color: colors.muted, fontFamily: 'Inter_700Bold', fontSize: 13, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  currentStopNumberText: { color: colors.primary },
+  stopBody: { flex: 1, marginRight: 8, minWidth: 0 },
+  nextStopLabel: { color: colors.primary, fontFamily: 'Inter_600SemiBold', fontSize: 12, lineHeight: 18, marginBottom: 4 },
+  stopHeading: { alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  stopCustomer: { color: colors.ink, flexBasis: 100, flexGrow: 1, flexShrink: 1, fontFamily: 'Inter_600SemiBold', fontSize: 16, lineHeight: 23 },
+  finishedStopCustomer: { color: colors.muted, fontFamily: 'Inter_500Medium' },
+  stopAddress: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 21, marginTop: 4 },
+  stopTime: { color: colors.muted, fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 4 },
+  stopNote: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 12, marginTop: 4 },
   state: { alignItems: 'center', flex: 1, justifyContent: 'center', minHeight: 260, padding: spacing.xl },
   stateText: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 14, lineHeight: 21, marginTop: 14, textAlign: 'center' },
   retry: { borderColor: colors.ink, borderRadius: radius.sm, borderWidth: 1, marginTop: 18, paddingHorizontal: 20, paddingVertical: 12 },

@@ -43,3 +43,27 @@ test('a session or device denial never becomes an offline-cache fallback', async
   const f = fixture();
   await assert.rejects(f.read('delivery-trip', 'TRIP', async () => { throw Error('Device denied'); }), /Device denied/);
 });
+
+test('trip metadata can refresh with queued work without replacing its saved snapshot', async () => {
+  const f = fixture();
+  f.state.pending = 1;
+  const result = await f.read('delivery-trip', 'TRIP', async () => ({ name: 'New pickup assigned' }), { readWhilePending: true });
+  assert.equal(result.data.name, 'New pickup assigned');
+  assert.equal(result.source, 'server');
+  assert.equal(f.state.writes.length, 0);
+});
+
+test('ordinary cached documents remain protected with queued work', async () => {
+  const f = fixture();
+  f.state.pending = 1;
+  const result = await f.read('proof-of-delivery', 'POD', () => { throw Error('Must not overwrite a proof'); });
+  assert.equal(result.data.name, 'Saved trip');
+});
+
+test('an offline assignment refresh falls back to the saved snapshot', async () => {
+  const f = fixture();
+  f.state.pending = 1;
+  const result = await f.read('delivery-trip', 'TRIP', async () => { throw { network: true }; }, { readWhilePending: true });
+  assert.equal(result.source, 'cache');
+  assert.equal(result.data.name, 'Saved trip');
+});

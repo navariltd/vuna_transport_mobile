@@ -17,7 +17,7 @@ function fixture() {
     policy: { material_request: { offline_allowed: true, purposes: ['Purchase', 'Material Issue'], max_items: 20 } },
   };
   const deps = {
-    '../auth/session': { getSession: async () => state.session ? {} : null },
+    '../auth/session': { getSession: async () => state.session ? {} : null, isConnectivityFailure: error => error.network === true },
     '../features/requests/api': {
       getDriverOfflineActionSetup: async () => { state.downloads.push('setup'); if (state.downloadHook) await state.downloadHook(); return setup; },
       searchMaterialRequestItems: async (_trip, text) => { assert.equal(text, ''); state.downloads.push('configured-material-subset'); return [setup.material_items[0]]; },
@@ -90,6 +90,43 @@ test('authorized package download supplies scoped incident and material options;
   assert.equal(f.state.downloads.length, count);
   f.state.scope = 'site|another';
   await assert.rejects(f.repo.loadDriverMaterialOptions('TRIP'), /not been downloaded/);
+});
+
+test('refreshing material choices fetches and caches newly authorized items without a Home download', async () => {
+  const f = await downloaded();
+  f.setup.material_items.push({ name: 'NEW', stock_uom: 'Each' });
+  const before = f.state.downloads.length;
+  const result = await f.repo.loadDriverMaterialOptions('TRIP', true);
+  assert.ok(result.items.some(item => item.name === 'NEW'));
+  assert.deepEqual(f.state.downloads.slice(before), ['setup']);
+  assert.ok((await f.repo.loadDriverMaterialOptions('TRIP')).items.some(item => item.name === 'NEW'));
+});
+
+test('offline refresh keeps downloaded options but authorization errors do not fall back to them', async () => {
+  const f = await downloaded();
+  f.state.downloadHook = async () => { throw Object.assign(Error('Offline'), { network: true }); };
+  assert.ok((await f.repo.loadDriverMaterialOptions('TRIP', true)).items.length);
+  f.state.downloadHook = async () => { throw Error('Device denied'); };
+  await assert.rejects(f.repo.loadDriverMaterialOptions('TRIP', true), /Device denied/);
+  f.state.session = false;
+  const before = f.state.downloads.length;
+  assert.ok((await f.repo.loadDriverMaterialOptions('TRIP', true)).items.length);
+  assert.equal(f.state.downloads.length, before);
+});
+
+test('account changes during picker refresh cannot return or store another account choices', async () => {
+  const f = await downloaded();
+  const before = f.state.cache.size;
+  f.state.downloadHook = async () => { f.state.scope = 'other-site|other-user'; };
+  await assert.rejects(f.repo.loadDriverMaterialOptions('TRIP', true), /account changed/);
+  assert.equal(f.state.cache.size, before);
+});
+
+test('incident pull refresh fetches new records and uses cached records only for connectivity failures', async () => {
+  const f = await downloaded();
+  const before = f.state.downloads.length;
+  await f.repo.loadDriverIncidents('TRIP', true);
+  assert.deepEqual(f.state.downloads.slice(before), ['incidents']);
 });
 test('download requires an online authenticated session and matching scope before calls', async () => {
   const f = fixture();
@@ -227,6 +264,20 @@ test('arbitrary codes, nonfinite quantities, invalid dates and unauthorized ware
     await assert.rejects(f.repo.saveDriverAction('create_material_request', 'TRIP', payload));
     assert.equal(f.state.count, 0);
   }
+});
+test('Material Issue saves offline without a warehouse or per-item description', async () => {
+  const f = fixture();
+  f.setup.request_setup.warehouses = [];
+  f.setup.warehouses_complete = false;
+  await f.download('TRIP', f.state.scope);
+  assert.equal((await f.repo.loadDriverMaterialOptions('TRIP')).incomplete, false);
+  const payload = { ...material, purpose: 'Material Issue', remarks: 'Trip supplies' };
+  const saved = await f.repo.saveDriverAction('create_material_request', 'TRIP', payload);
+  assert.equal(saved.status, 'Pending');
+  const queued = f.state.operations.get(saved.operationId).payload.payload;
+  assert.equal(queued.purpose, 'Material Issue');
+  assert.equal(queued.warehouse, undefined);
+  assert.equal(queued.remarks, 'Trip supplies');
 });
 test('fuel choices stay explicitly partial and Full Tank keeps its own queue type', { skip: !client }, async () => {
   const f = await downloaded();

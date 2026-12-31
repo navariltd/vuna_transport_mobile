@@ -23,6 +23,7 @@ function nodes(node) {
   return [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)];
 }
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
+const theme = load('src/shared/theme.ts', {});
 const components = () => load('src/features/proof-of-delivery/history_components.tsx', {
   'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-native': native,
   '../../shared/theme': { colors: {} }, '../trips/components': { formatDateTime: (v) => v },
@@ -44,14 +45,17 @@ function detailModel(extra = {}) {
   return load('src/features/proof-of-delivery/detail_screen.tsx', {
     react: { useCallback: (fn) => fn, useEffect() {}, useState: () => [undefined, () => {}] },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-native': native,
+    '@expo/vector-icons': { Ionicons: 'Icon' },
     'expo-router': { router: { push: (route) => extra.routes?.push(route) } },
     'react-native-svg': { SvgXml: 'SvgXml' },
     'expo-status-bar': { StatusBar: 'StatusBar' },
     '../../auth/session': {}, '../../auth/offline_workspace': {}, '../../offline/cache': {},
     '../../offline/proof_history_repository': {}, '../../shared/safe_screen': { SafeScreen: 'SafeScreen' },
-    '../trips/components': { ScreenHeader: 'Header', Section: 'Section', StateView: 'StateView' },
+    '../../shared/theme': theme,
+    '../trips/components': { ScreenHeader: 'Header', StateView: 'StateView', formatDateTime: value => value || '' },
+    '../trips/task_components': { useTaskFonts: () => [true] },
     './submitted_evidence': { SubmittedEvidence: 'SubmittedEvidence' },
-    './history_components': { historyStyles: {}, ProofIdentity: 'ProofIdentity' },
+    './history_components': { ProofStatus: 'ProofStatus' },
     './use_proof_history': { useProofHistory: () => ({ data: extra.detail, loading: false, refresh() {} }) },
     ...extra.mocks,
   }, extra.globals);
@@ -82,8 +86,76 @@ test('Needs Attention only links Sync Center; acknowledgement does not claim ser
   nodes(model.ProofDetailContent({ detail: value })).find((n) => n.type === 'Pressable').props.onPress();
   assert.deepEqual(routes, ['/sync-center']);
   const tree = nodes(model.default({ proofId: 'operation:one', saved: true }));
-  assert.ok(tree.some((n) => n.props.children === 'Saved on phone'));
+  assert.equal(tree.some((n) => n.props.children === 'Saved on phone'), false);
   assert.equal(tree.some((n) => /uploaded|sent|submitted successfully/i.test(String(n.props.children))), false);
+});
+
+test('proof details mirror POD quantity columns without editing, submit or outcome controls', () => {
+  const model = detailModel(), value = detail('Synced');
+  value.summary = { ...value.summary, party: 'Customer', reference: 'DN-1', tripName: 'TRIP', proofType: 'Delivery', savedAt: '2026-12-30' };
+  value.items[0] = { ...value.items[0], ordered_qty: 3, uom: 'Pcs' };
+  value.receiverPhone = '0700000000';
+  const tree = nodes(model.ProofDetailContent({ detail: value }));
+  const texts = tree.filter(node => node.type === 'Text').map(node => [node.props.children].flat(Infinity).join(''));
+  assert.ok(texts.includes('Customer'));
+  assert.ok(texts.includes('DN-1'));
+  assert.ok(texts.includes('Accepted · Pcs'));
+  assert.ok(texts.includes('Rejected · Pcs'));
+  assert.ok(texts.includes('2'));
+  assert.ok(texts.includes('1'));
+  assert.ok(texts.includes('Receiver name'));
+  assert.ok(texts.includes('0700000000'));
+  assert.equal(tree.filter(node => node.type === 'TextInput' || node.type === 'Pressable').length, 0);
+  assert.ok(!texts.some(text => /Accept all|Reject all|Submit|Saving proof/.test(text)));
+  const signature = tree.find(node => node.type === 'SvgXml');
+  assert.equal(signature.props.height, 96);
+  assert.equal(tree.find(node => node.type === 'SubmittedEvidence').props.showTitle, false);
+});
+
+test('pickup review shows collected and uncollected quantities without calling them rejected', () => {
+  const model = detailModel(), value = detail('Awaiting Sync');
+  value.summary.proofType = 'Return Pickup';
+  value.items = [{ item_code: 'MILK', uom: 'Pcs', ordered_qty: 5, delivered_qty: 3, rejected_qty: 0 }];
+  const tree = nodes(model.ProofDetailContent({ detail: value }));
+  const texts = tree.filter(node => node.type === 'Text').map(node => [node.props.children].flat(Infinity).join(''));
+  assert.ok(texts.includes('Collected · Pcs'));
+  assert.ok(texts.includes('Uncollected · Pcs'));
+  assert.ok(texts.includes('3'));
+  assert.ok(texts.includes('2'));
+  assert.ok(!texts.some(text => /^Rejected/.test(text)));
+  assert.ok(tree.some(node => node.props.title === 'Released by'));
+});
+
+test('missing quantities stay unknown, and a synced proof never keeps the old save confirmation', () => {
+  const model = detailModel({ detail: detail('Synced') }), value = detail('Synced');
+  value.items = [{ item_code: 'MILK' }];
+  const tree = nodes(model.ProofDetailContent({ detail: value }));
+  assert.equal(tree.filter(node => node.type === 'Text' && node.props.children === '—').length, 2);
+  const screen = nodes(model.default({ proofId: 'server:POD', saved: true }));
+  assert.equal(screen.some(node => node.props.children === 'Saved on phone'), false);
+});
+
+test('proof quantity colours distinguish accepted, rejected and uncollected without treating zero as an exception', () => {
+  const model = detailModel();
+  const backgrounds = tree => tree.filter(node => node.type === 'View' && Array.isArray(node.props.style) && node.props.style[0]?.flex === 1)
+    .map(node => Object.assign({}, ...node.props.style.filter(Boolean)).backgroundColor);
+  const value = detail('Synced');
+  value.summary.proofType = 'Delivery';
+  let tree = nodes(model.ProofDetailContent({ detail: value }));
+  assert.ok(backgrounds(tree).includes(theme.colors.successSoft));
+  assert.ok(backgrounds(tree).includes(theme.colors.dangerSoft));
+  value.items[0].rejected_qty = 0;
+  tree = nodes(model.ProofDetailContent({ detail: value }));
+  assert.ok(!backgrounds(tree).includes(theme.colors.dangerSoft));
+  value.summary.proofType = 'Return Pickup';
+  value.items[0].ordered_qty = 3;
+  tree = nodes(model.ProofDetailContent({ detail: value }));
+  assert.ok(backgrounds(tree).includes(theme.colors.warningSoft));
+  assert.ok(!backgrounds(tree).includes(theme.colors.dangerSoft));
+  value.items = [{ item_code: 'UNKNOWN' }];
+  tree = nodes(model.ProofDetailContent({ detail: value }));
+  assert.ok(!backgrounds(tree).includes(theme.colors.successSoft));
+  assert.ok(!backgrounds(tree).includes(theme.colors.warningSoft));
 });
 
 test('main navigation has only Home and Profile, not a separate proof workflow', () => {
@@ -92,6 +164,7 @@ test('main navigation has only Home and Profile, not a separate proof workflow',
     'expo-router': { router: { navigate: (route) => routes.push(route) }, usePathname: () => '/profile' },
     '@expo/vector-icons': { Ionicons: 'Icon' }, 'react-native': native,
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, 'react/jsx-runtime': { jsx, jsxs: jsx },
+    './theme': { colors: {} },
   });
   const tree = nodes(model.MobileTabBar()), tabs = tree.filter((n) => n.type === 'Pressable');
   assert.deepEqual(tree.filter((n) => n.type === 'Text').map((n) => n.props.children), ['Home', 'Profile']);

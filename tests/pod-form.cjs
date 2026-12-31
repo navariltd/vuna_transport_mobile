@@ -10,6 +10,50 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.Mo
 const customer = { customer: 'Customer', delivery_note: 'DN', goods_location: 'Still With Vehicle', received_by: 'Jane', rejection_reasons: ['Damage'], items: [{ name: 'DNI', item_code: 'MILK', ordered_qty: 20, delivered_qty: 20, uom: 'Carton' }] };
 const depot = { task: 'TASK', task_type: 'Transfer Receipt', received_by: 'Jane', reference_name: 'STE', rejection_reasons: ['Damage'], items: [{ source_row: 'SED', item_code: 'MILK', planned_qty: 20, qty: 20, uom: 'Carton', batch_no: 'B1', serial_no: 'S1\nS2' }] };
 
+test('editing rejected balances accepted, preserves decimal input and does not hide invalid quantities', () => {
+  const draft = model.customerForm(customer);
+  draft.items[0] = model.editRejectedQuantity(draft.items[0], 'customer', '3');
+  assert.equal(draft.items[0].accepted, '17');
+  assert.equal(model.applyCustomerForm(customer, draft).items[0].rejected_qty, 3);
+  const decimal = model.editRejectedQuantity({ ...draft.items[0], planned: 0.3 }, 'customer', '0.1');
+  assert.equal(decimal.accepted, '0.2');
+  for (const value of ['', '-1', '21', 'NaN', 'Infinity']) {
+    const accepted = draft.items[0].accepted;
+    draft.items[0] = model.editRejectedQuantity(draft.items[0], 'customer', value);
+    assert.equal(draft.items[0].accepted, accepted);
+    assert.equal(draft.items[0].rejected, '');
+    assert.ok(model.validatePODForm(draft)['rejected.DNI']);
+  }
+  draft.items[0] = model.editRejectedQuantity(draft.items[0], 'customer', '0');
+  assert.equal(draft.items[0].accepted, '20');
+});
+
+test('rejecting three from a one-carton delivery never produces negative accepted quantities', () => {
+  const draft = model.customerForm({ ...customer, items: [{ ...customer.items[0], ordered_qty: 1, delivered_qty: 1 }] });
+  draft.items[0] = model.editRejectedQuantity(draft.items[0], 'customer', '3');
+  assert.equal(draft.items[0].accepted, '1');
+  assert.equal(draft.items[0].rejected, '');
+  assert.match(model.validatePODForm(draft)['rejected.DNI'], /between 0 and 1/);
+});
+
+test('rejected editing preserves explicit depot shortages and never changes pickup quantities', () => {
+  const row = { ...model.transportForm(depot, 'Depot').items[0], accepted: '10', recordMissing: true };
+  const updated = model.editRejectedQuantity(row, 'depot', '4');
+  assert.equal(updated.accepted, '10');
+  assert.equal(updated.rejected, '4');
+  assert.equal(model.editRejectedQuantity(row, 'pickup', '4'), row);
+});
+
+test('shared Remarks explain a rejection without an extra field and preserve existing per-item notes', () => {
+  const draft = model.customerForm(customer);
+  draft.items[0] = model.editRejectedQuantity(draft.items[0], 'customer', '3');
+  draft.remarks = 'Customer refused damaged packaging';
+  assert.equal(model.validatePODForm(draft)['rejection.DNI'], undefined);
+  assert.equal(model.applyCustomerForm(customer, draft).items[0].rejection_reason_remarks, draft.remarks);
+  draft.items[0].reasonNotes = 'Previously captured row note';
+  assert.equal(model.applyCustomerForm(customer, draft).items[0].rejection_reason_remarks, 'Previously captured row note');
+});
+
 test('customer and depot use identical accepted/rejected arithmetic and reason validation', () => {
   for (const draft of [model.customerForm(customer), model.transportForm(depot, 'Depot')]) {
     draft.items[0].accepted = '15';
@@ -37,11 +81,22 @@ test('only depot shortage mode separates rejected from missing, with mandatory r
   draft.remarks = 'Five cartons missing';
   assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
 });
+test('partial and zero pickups keep uncollected quantities without requiring remarks', () => {
+  for (const task_type of ['Return Pickup', 'Supplier Pickup']) {
+    for (const accepted of ['15', '0']) {
+      const draft = model.transportForm({ ...depot, task_type }, 'Depot');
+      draft.items[0].accepted = accepted;
+      assert.equal(draft.remarks, '');
+      assert.equal(model.validatePODForm(draft).remarks, undefined);
+      assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
+    }
+  }
+});
 test('partial pickup is uncollected, not rejected or a new return request', () => {
   const draft = model.transportForm({ ...depot, task_type: 'Return Pickup' }, 'Depot');
   draft.items[0].accepted = '15';
   assert.equal(model.rejectedQuantity(draft.items[0], 'pickup'), 0);
-  assert.ok(model.validatePODForm(draft).remarks);
+  assert.equal(model.validatePODForm(draft).remarks, undefined);
   draft.remarks = 'Only fifteen released';
   const payload = model.transportPayload(depot, draft, 'stable');
   assert.equal(payload.items[0].rejected_qty, 0);
@@ -79,12 +134,15 @@ test('both confirmation adapters render the same shared PODForm, not separate fo
   }
 });
 
-test('customer rejection requires an explicit Goods Location, without guessing a vehicle default', () => {
+test('customer rejection defaults to the vehicle and preserves previously recorded locations', () => {
   const draft = model.customerForm({ ...customer, goods_location: undefined });
-  assert.equal(draft.goodsLocation, undefined);
+  assert.equal(draft.goodsLocation, 'Still With Vehicle');
   assert.equal(model.validatePODForm(draft).goodsLocation, undefined);
   Object.assign(draft.items[0], { accepted: '15', reason: 'Damage' });
-  assert.match(model.validatePODForm(draft).goodsLocation, /Select Goods Location/);
+  assert.equal(model.validatePODForm(draft).goodsLocation, undefined);
+  assert.equal(model.applyCustomerForm(customer, draft).goods_location, 'Still With Vehicle');
+  draft.goodsLocation = undefined;
+  assert.equal(model.applyCustomerForm(customer, draft).goods_location, 'Still With Vehicle');
   draft.goodsLocation = 'Unknown';
   assert.ok(model.validatePODForm(draft).goodsLocation);
   draft.goodsLocation = 'Left With Customer';

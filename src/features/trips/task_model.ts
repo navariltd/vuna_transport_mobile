@@ -10,11 +10,11 @@ export function stopActions(stop: DeliveryStop, pending: Record<string, string> 
   const tasks = (stop.tasks || []).filter((task) => task.task_type !== 'Transfer Dispatch' && task.status !== 'Cancelled');
   if (stop.delivery_note && !tasks.some((task) => task.task_type === 'Customer Delivery')) {
     const queued = stop.delivery_status === 'Awaiting Sync' || stop.proof_of_delivery?.status === 'Awaiting Sync';
-    tasks.unshift({ name: `customer:${stop.delivery_note}`, task_type: 'Customer Delivery', delivery_note: stop.delivery_note, reference_doctype: 'Delivery Note', reference_name: stop.delivery_note, party_name: stop.customer, status: queued ? 'Awaiting Sync' : stop.proof_of_delivery?.docstatus === 1 ? 'Completed' : 'Ready', can_record_proof: stop.can_complete_delivery });
+    tasks.unshift({ name: `customer:${stop.delivery_note}`, task_type: 'Customer Delivery', delivery_note: stop.delivery_note, reference_doctype: 'Delivery Note', reference_name: stop.delivery_note, party_name: stop.customer, status: stop.proof_of_delivery?.status === 'Needs Attention' ? 'Needs Attention' : queued ? 'Awaiting Sync' : stop.proof_of_delivery?.docstatus === 1 ? 'Completed' : 'Ready', can_record_proof: stop.can_complete_delivery });
   }
   return tasks.map((task) => ({ ...task,
     status: pending[task.name] ? pending[task.name] === 'Needs Attention' ? 'Needs Attention' : 'Awaiting Sync' : task.status,
-    queued: Boolean(pending[task.name]) || task.status === 'Awaiting Sync',
+    queued: Boolean(pending[task.name]) || ['Awaiting Sync', 'Needs Attention'].includes(task.status),
   })).sort((a, b) => Number(taskFinished(a)) - Number(taskFinished(b)) || Number(a.task_type === 'Return Pickup') - Number(b.task_type === 'Return Pickup'));
 }
 

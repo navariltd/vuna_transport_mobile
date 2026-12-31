@@ -14,6 +14,7 @@ import { normalizeEvidencePhotos } from '../../offline/evidence';
 import { assertProofOwner } from './queue_evidence';
 import { saveProofOnDevice } from './save_proof';
 import { loadProofOfDeliveryDraft } from '../../offline/trip_repository';
+import { afterProofSubmission } from './after_submit';
 
 export default function CustomerConfirmationScreen() {
   const { tripName, stopName } = useLocalSearchParams<{ tripName: string; stopName: string }>();
@@ -45,15 +46,15 @@ export default function CustomerConfirmationScreen() {
     await assertProofOwner(owner.current);
     const existing = await getActiveOfflineOperation('submit_pod', `${tripName}:${stopName}`);
     if (existing) {
-      router.replace(`/proofs/${encodeURIComponent('operation:' + existing.operationId)}` as never);
+      router.replace(await afterProofSubmission(tripName, stopName, owner.current) as never);
       return;
     }
     const location = await captureDeviceLocation();
-    const id = await saveProofOnDevice('submit_pod', `${tripName}:${stopName}`, owner.current, photos,
+    await saveProofOnDevice('submit_pod', `${tripName}:${stopName}`, owner.current, photos,
       (evidencePhotos): OfflinePODPayload => ({ tripName, stopName, pod: { ...applyCustomerForm(pod, draft), device_location: location }, signatureSvg, evidencePhotos,
         history: { party: draft.party, reference: pod.delivery_note, proofType: 'Delivery' } }));
     setStatus('Pending');
-    router.replace(`/proofs/${encodeURIComponent('operation:' + id)}?saved=1` as never);
+    router.replace(await afterProofSubmission(tripName, stopName, owner.current) as never);
   };
   if (loading) return <SafeScreen><StateView loading /></SafeScreen>;
   if (!pod || error) return <SafeScreen><ScreenHeader back title="Proof of Delivery" /><StateView error={error || 'Proof unavailable.'} onRetry={load} /></SafeScreen>;

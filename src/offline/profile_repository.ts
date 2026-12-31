@@ -15,8 +15,9 @@ export type MobileDriverProfile = {
   };
 };
 
-export function loadDriverProfile(installationId: string, deviceIdentifier?: string | null) {
+export function loadDriverProfile(installationId: string, deviceIdentifier?: string | null, refresh = false) {
   return readThroughCache<MobileDriverProfile>('driver-profile', 'current', () =>
     getDriverProfile(installationId, deviceIdentifier),
+    { readWhilePending: refresh },
   );
 }

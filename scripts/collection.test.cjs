@@ -115,10 +115,10 @@ test('collection quantity, batch and serial capture are sent without changing UO
   assert.equal(payload.items[0].rejected_qty, 0);
   assert.equal(Object.keys(model.validatePODForm(draft)).length, 0);
 });
-test('partial collections require remarks and a release person', () => {
+test('partial collections keep remarks optional but still require a release person', () => {
   const draft = model.transportForm(proof(), 'Supplier');
   draft.items[0].accepted = '1';
-  assert.ok(model.validatePODForm(draft).remarks);
+  assert.equal(model.validatePODForm(draft).remarks, undefined);
   assert.ok(model.validatePODForm(draft).receivedBy);
 });
 test('return pickups keep authoritative batch identity rather than allowing it to be overwritten', () => {

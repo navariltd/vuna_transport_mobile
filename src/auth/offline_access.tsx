@@ -1,12 +1,13 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeScreen } from '../shared/safe_screen';
 import { clearSession, getSession, subscribeToSessionChange } from './session';
-import { availableOfflineWorkspace, getUnlockedOfflineWorkspace, isOfflineNetwork, isOfflineUnlockInProgress, lockOfflineWorkspace, offlineWorkspaceSelected, setOfflineConnectivity, subscribeToOfflineWorkspace, unlockOfflineWorkspace, type OfflineWorkspace } from './offline_workspace';
+import { availableOfflineWorkspace, getUnlockedOfflineWorkspace, subscribeToOfflineWorkspace, unlockOfflineWorkspace, type OfflineWorkspace } from './offline_workspace';
+import { checkingOfflineAccess, watchOfflineAccess, type OfflineAccessState } from './offline_access_watch';
 import { useConnectivity } from '../offline/connectivity';
-import { ConnectivityBadge } from '../offline/components';
+import { colors, radius } from '../shared/theme';
 
 export function OfflineUnlockButton({ siteUrl, disabled, onUnlocked }: { siteUrl: string; disabled?: boolean; onUnlocked: () => void }) {
   const [workspace, setWorkspace] = useState<OfflineWorkspace | null>(null);
@@ -36,54 +37,34 @@ export function OfflineUnlockButton({ siteUrl, disabled, onUnlocked }: { siteUrl
 export function OfflineAccessGate() {
   const router = useRouter();
   const { isOffline, isResolved } = useConnectivity();
-  const [state, setState] = useState<{ locked: boolean; workspace: OfflineWorkspace | null }>({ locked: true, workspace: null });
+  const [state, setState] = useState<OfflineAccessState>(checkingOfflineAccess);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    setOfflineConnectivity(!isResolved || isOffline);
+    setState(checkingOfflineAccess);
     if (!isResolved) return;
-    let alive = true;
-    let sequence = 0;
-    const refresh = async () => {
-      const current = ++sequence;
-      try {
-        const [session, unlocked, available] = await Promise.all([getSession(), getUnlockedOfflineWorkspace(), availableOfflineWorkspace()]);
-        if (alive && current === sequence) setState({ locked: !unlocked && Boolean((isOfflineNetwork() && session) || offlineWorkspaceSelected()), workspace: available });
-      } catch {
-        if (alive && current === sequence) setState({ locked: isOfflineNetwork() || offlineWorkspaceSelected(), workspace: null });
-      }
-    };
-    void refresh();
-    const unsubscribe = subscribeToOfflineWorkspace(() => { void refresh(); });
-    const sessionChange = subscribeToSessionChange(() => { void refresh(); });
-    const appState = AppState.addEventListener('change', (next) => {
-      if (next !== 'active' && offlineWorkspaceSelected() && !isOfflineUnlockInProgress()) lockOfflineWorkspace();
-      if (next === 'active') void refresh();
-    });
-    // Check lease expiry and persist a high-water clock while in use.
-    const timer = setInterval(() => { void refresh(); }, 1000);
-    return () => { alive = false; unsubscribe(); sessionChange(); appState.remove(); clearInterval(timer); };
+    setError('');
+    return watchOfflineAccess(isOffline, setState);
   }, [isOffline, isResolved]);
   return <>
-    <Modal visible={state.locked} animationType="fade" onRequestClose={() => undefined}>
+    <Modal visible={state.checking || state.locked} animationType="fade" onRequestClose={() => undefined}>
       <SafeAreaProvider>
       <SafeScreen style={styles.safeScreen}>
       <ScrollView contentContainerStyle={styles.screen}>
-        {!isResolved ? <ActivityIndicator /> : <>
-        <View style={{ alignItems: 'flex-end', marginBottom: 16 }}><ConnectivityBadge /></View>
-        <Text style={styles.title}>{state.workspace ? 'Unlock saved work' : 'Online sign-in needed'}</Text>
-        <Text style={styles.description}>{state.workspace ? 'Use your phone’s biometrics or device PIN to continue.' : 'Connect and sign in to renew offline access. Saved submissions remain on this device.'}</Text>
+        {!isResolved || state.checking ? <ActivityIndicator accessibilityLabel="Checking access" color={colors.primary} /> : <>
+        <Text style={styles.title}>{state.workspace ? 'Unlock saved work' : 'Sign in to continue'}</Text>
+        <Text style={styles.description}>{state.workspace ? 'Use your phone’s fingerprint or PIN.' : 'Connect to the internet and sign in. Your saved work is safe.'}</Text>
         {state.workspace ? <Pressable accessibilityRole="button" disabled={busy} style={styles.primary} onPress={async () => {
           setBusy(true); setError('');
           try { await unlockOfflineWorkspace(state.workspace!.siteUrl); }
           catch (exception) { setError(exception instanceof Error ? exception.message : 'Could not unlock saved work.'); }
           finally { setBusy(false); }
-        }}>{busy ? <ActivityIndicator color="white" /> : <Text style={styles.primaryText}>Unlock</Text>}</Pressable> : null}
+        }}>{busy ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>Unlock</Text>}</Pressable> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        <Pressable accessibilityRole="button" disabled={busy} style={styles.secondary} onPress={async () => {
+        <Pressable accessibilityRole="button" disabled={busy} style={state.workspace ? styles.secondary : styles.primary} onPress={async () => {
           await clearSession();
           router.replace('/login');
-        }}><Text style={styles.secondaryText}>Sign in online</Text></Pressable>
+        }}><Text style={state.workspace ? styles.secondaryText : styles.primaryText}>Sign in</Text></Pressable>
         </>}
       </ScrollView>
       </SafeScreen>
@@ -108,15 +89,15 @@ function OfflineReauthenticationNotice() {
     const sessionChange = subscribeToSessionChange(() => { void refresh(); });
     return () => { alive = false; workspaceChange(); sessionChange(); };
   }, []);
-  return visible ? <Pressable accessibilityRole="button" style={[styles.banner, { top: insets.top + 8, left: insets.left + 16, right: insets.right + 16 }]} onPress={() => router.push('/login')}><Text style={styles.bannerText}>Saved work mode · Sign in online to sync</Text></Pressable> : null;
+  return visible ? <Pressable accessibilityRole="button" style={[styles.banner, { top: insets.top + 8, left: insets.left + 16, right: insets.right + 16 }]} onPress={() => router.push('/login')}><Text style={styles.bannerText}>Saved work · Sign in to sync</Text></Pressable> : null;
 }
 
 const styles = StyleSheet.create({
-  safeScreen: { flex: 1, backgroundColor: '#F7F7F5' },
+  safeScreen: { flex: 1, backgroundColor: colors.background },
   screen: { flexGrow: 1, justifyContent: 'center', padding: 28 },
-  title: { color: '#111111', fontSize: 28, fontWeight: '700' }, description: { color: '#6B6B6B', fontSize: 16, lineHeight: 24, marginTop: 14 },
+  title: { color: colors.ink, fontSize: 26, fontFamily: 'Inter_700Bold' }, description: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 10, fontFamily: 'Inter_400Regular' },
   option: { marginTop: 16 }, hint: { color: '#6B6B6B', fontSize: 12, textAlign: 'center', marginTop: 4 },
-  primary: { backgroundColor: '#111111', borderRadius: 9, minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 24 }, primaryText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  primary: { backgroundColor: colors.primary, borderRadius: radius.sm, minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 24 }, primaryText: { color: colors.onPrimary, fontSize: 15, fontFamily: 'Inter_600SemiBold' },
   secondary: { minHeight: 48, padding: 12, justifyContent: 'center', alignItems: 'center' }, secondaryText: { color: '#111111', fontSize: 14, fontWeight: '500' },
   error: { color: '#A32929', fontSize: 14, lineHeight: 20, marginTop: 12 },
   banner: { position: 'absolute', padding: 10, borderRadius: 8, backgroundColor: '#FFF0D4', zIndex: 1000 }, bannerText: { color: '#704C0E', fontSize: 12, textAlign: 'center' },

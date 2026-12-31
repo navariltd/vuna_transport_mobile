@@ -78,7 +78,7 @@ test('site changing invokes guarded sign-out without deleting caches, outbox rec
 
 test('Profile and login expose a confirmed Change Site action without displaying the URL', () => {
   for (const file of ['src/app/(tabs)/profile.tsx', 'src/app/login.tsx']) {
-    assert.match(read(file), /<ChangeSite siteUrl=\{siteUrl\}/);
+    assert.match(read(file), /<ChangeSite\s+siteUrl=\{siteUrl\}/);
   }
   const component = read('src/features/settings/ChangeSite.tsx');
   assert.match(component, /Alert.alert\('Change connected site\?'/);

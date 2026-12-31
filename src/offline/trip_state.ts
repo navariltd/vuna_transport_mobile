@@ -9,8 +9,21 @@ export function projectTripOperations(source: DeliveryTrip, operations: OfflineO
   for (const operation of operations) {
     if ((operation.payload as { tripName?: string }).tripName !== trip.name || operation.status === 'Completed') continue;
     trip = { ...trip, offline_status: operation.status === 'Needs Attention' ? 'Needs Attention' : trip.offline_status || 'Awaiting Sync' };
-    if (operation.status === 'Needs Attention') continue;
     const payload = operation.payload as { occurredAt?: string; stopName?: string; taskName?: string };
+    if (operation.status === 'Needs Attention') {
+      // A fresh assignment snapshot must not make an unresolved local proof
+      // look recordable again. Keep it blocked until the outbox is resolved.
+      if (operation.operationType === 'submit_pod' || operation.operationType === 'submit_transport_pod') {
+        trip.stops = trip.stops.map((stop) => stop.name !== payload.stopName ? stop : {
+          ...stop,
+          can_complete_delivery: operation.operationType === 'submit_pod' ? false : stop.can_complete_delivery,
+          tasks: stop.tasks?.map((task) => task.name === payload.taskName || (operation.operationType === 'submit_pod' && task.task_type === 'Customer Delivery')
+            ? { ...task, status: 'Needs Attention', can_record_proof: false } : task),
+          ...(operation.operationType === 'submit_pod' ? { proof_of_delivery: { name: `offline-${operation.operationId}`, status: 'Needs Attention', docstatus: 0 } } : {}),
+        });
+      }
+      continue;
+    }
     if (operation.operationType === 'start_trip') {
       trip.actual_start = trip.actual_start || payload.occurredAt;
       trip.status = 'In Transit';
